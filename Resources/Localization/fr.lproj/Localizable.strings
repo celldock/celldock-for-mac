@@ -1946,3 +1946,32 @@
 "修改短信中心？" = "Modifier le centre SMS ?";
 "将把 SIM 卡中的短信中心从 %@ 改为 %@。此设置保存在 SIM 卡上。" = "Le centre SMS de la carte SIM passera de %@ à %@. Ce réglage est enregistré sur la carte SIM.";
 "修改" = "Modifier";
+
+/* Module ME SMS storage */
+"模组短信存储（ME）" = "Stockage SMS du module (ME)";
+"查看模组内存中的短信占用，并在需要时清空。已保存到本机的短信不会被删除。" = "Consultez l’occupation SMS de la mémoire du module et videz-la si besoin. Les messages déjà enregistrés sur ce Mac sont conservés.";
+"已用 %lld / %lld" = "%lld / %lld utilisés";
+"ME 存储已满，新短信可能无法接收。" = "Le stockage ME est plein ; les nouveaux messages risquent de ne pas arriver.";
+"ME 存储接近占满，建议尽快清理。" = "Le stockage ME est presque plein. Videz-le rapidement.";
+"刷新 ME" = "Actualiser ME";
+"清除 ME" = "Vider ME";
+"清除模组 ME 存储？" = "Vider le stockage ME du module ?";
+"将删除模组 ME 中的全部短信。CellDock 本地已保存的记录会保留。" = "Tous les SMS du stockage ME du module seront supprimés. Les messages déjà enregistrés dans CellDock sont conservés.";
+"ME 中没有短信。" = "Le stockage ME est vide.";
+"索引 %lld" = "Index %lld";
+"已读" = "Lu";
+"分段短信" = "Message segmenté";
+"无法解码" = "Décodage impossible";
+"模块未连接，无法清除 ME 短信存储。" = "Le module n’est pas connecté ; le stockage SMS ME ne peut pas être vidé.";
+"无法切换到模组 ME 存储区。" = "Impossible de basculer vers le stockage ME du module.";
+"模组拒绝清除 ME 存储。" = "Le module a refusé de vider le stockage ME.";
+"已发送清除命令，但 ME 中仍有 %lld 条短信。" = "La commande de vidage a été envoyée, mais ME contient encore %lld messages.";
+"已清除模组 ME 中的短信，本地记录仍保留。" = "Le stockage ME a été vidé. L’historique local des messages a été conservé.";
+"模块未连接，无法读取 ME 存储。" = "Le module n’est pas connecté ; le stockage ME ne peut pas être lu.";
+"无法读取 ME 存储占用。" = "Impossible de lire l’occupation du stockage ME.";
+"无法列出 ME 中的短信。" = "Impossible de lister les messages du stockage ME.";
+"所选模组尚未就绪，无法读取 ME 存储。" = "Le module sélectionné n’est pas prêt ; le stockage ME ne peut pas être lu.";
+"所选模组尚未就绪，无法清除 ME 存储。" = "Le module sélectionné n’est pas prêt ; le stockage ME ne peut pas être vidé.";
+"正在读取 ME 存储…" = "Lecture du stockage ME…";
+"收信后自动清除 ME" = "Vider ME automatiquement après réception";
+"短信保存到本机后删除模组 ME 中的副本，本地记录会保留" = "Une fois le message enregistré sur ce Mac, supprimer la copie dans le stockage ME du module et conserver l’historique local";

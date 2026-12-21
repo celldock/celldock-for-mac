@@ -548,6 +548,20 @@ struct CellDockSettingsView: View {
                         systemImage: "exclamationmark.triangle.fill",
                         color: .orange
                     )
+
+                    Divider()
+
+                    settingRow(
+                        title: L10n.tr("收信后自动清除 ME"),
+                        detail: L10n.tr("短信保存到本机后删除模组 ME 中的副本，本地记录会保留")
+                    ) {
+                        Toggle("收信后自动清除 ME", isOn: Binding(
+                            get: { appState.automaticallyClearMEStorageAfterReceive },
+                            set: { appState.setAutomaticallyClearMEStorageAfterReceive($0) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.adaptiveGlass)
+                    }
                 }
                 .padding(16)
             }

@@ -1949,3 +1949,32 @@
 "修改短信中心？" = "Change SMS Centre?";
 "将把 SIM 卡中的短信中心从 %@ 改为 %@。此设置保存在 SIM 卡上。" = "The SMS centre on the SIM will change from %@ to %@. This setting is stored on the SIM.";
 "修改" = "Change";
+
+/* Module ME SMS storage */
+"模组短信存储（ME）" = "Module SMS Storage (ME)";
+"查看模组内存中的短信占用，并在需要时清空。已保存到本机的短信不会被删除。" = "See how much module memory SMS is using, and clear it when needed. Messages already saved on this Mac are kept.";
+"已用 %lld / %lld" = "%lld / %lld used";
+"ME 存储已满，新短信可能无法接收。" = "ME storage is full, so new messages may not arrive.";
+"ME 存储接近占满，建议尽快清理。" = "ME storage is nearly full. Clear it soon.";
+"刷新 ME" = "Refresh ME";
+"清除 ME" = "Clear ME";
+"清除模组 ME 存储？" = "Clear Module ME Storage?";
+"将删除模组 ME 中的全部短信。CellDock 本地已保存的记录会保留。" = "This deletes every SMS in the module ME store. Messages already saved in CellDock are kept.";
+"ME 中没有短信。" = "ME storage is empty.";
+"索引 %lld" = "Index %lld";
+"已读" = "Read";
+"分段短信" = "Multipart";
+"无法解码" = "Unable to decode";
+"模块未连接，无法清除 ME 短信存储。" = "The module is not connected, so ME SMS storage cannot be cleared.";
+"无法切换到模组 ME 存储区。" = "Could not switch to the module ME store.";
+"模组拒绝清除 ME 存储。" = "The module refused to clear ME storage.";
+"已发送清除命令，但 ME 中仍有 %lld 条短信。" = "The clear command was sent, but ME still contains %lld messages.";
+"已清除模组 ME 中的短信，本地记录仍保留。" = "ME storage was cleared. Local message history was kept.";
+"模块未连接，无法读取 ME 存储。" = "The module is not connected, so ME storage cannot be read.";
+"无法读取 ME 存储占用。" = "Could not read ME storage usage.";
+"无法列出 ME 中的短信。" = "Could not list messages in ME storage.";
+"所选模组尚未就绪，无法读取 ME 存储。" = "The selected module is not ready, so ME storage cannot be read.";
+"所选模组尚未就绪，无法清除 ME 存储。" = "The selected module is not ready, so ME storage cannot be cleared.";
+"正在读取 ME 存储…" = "Reading ME storage…";
+"收信后自动清除 ME" = "Auto-clear ME After Receiving";
+"短信保存到本机后删除模组 ME 中的副本，本地记录会保留" = "After a message is saved on this Mac, delete the module ME copy and keep the local record";

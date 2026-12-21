@@ -534,6 +534,32 @@ enum ATResponseParser {
         return ["SM", "ME", "MT"].contains(storage) ? storage : nil
     }
 
+    /// Reads the first CPMS triple: current read/list storage occupancy.
+    static func parseCPMSMem1Usage(_ response: String) -> (storage: String?, used: Int, total: Int)? {
+        guard let line = normalizedLines(response).first(where: { $0.hasPrefix("+CPMS:") }) else {
+            return nil
+        }
+        let fields = splitCSV(String(line.dropFirst("+CPMS:".count)))
+        if fields.count >= 3,
+           let used = parseFlexibleInteger(fields[1]),
+           let total = parseFlexibleInteger(fields[2]),
+           used >= 0,
+           total >= 0 {
+            let storage = unquote(fields[0]).uppercased()
+            if ["SM", "ME", "MT", "SR"].contains(storage) {
+                return (storage, used, total)
+            }
+        }
+        if fields.count >= 2,
+           let used = parseFlexibleInteger(fields[0]),
+           let total = parseFlexibleInteger(fields[1]),
+           used >= 0,
+           total >= 0 {
+            return (nil, used, total)
+        }
+        return nil
+    }
+
     static func splitCSV(_ value: String) -> [String] {
         var fields: [String] = []
         var current = ""

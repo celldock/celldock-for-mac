@@ -532,6 +532,10 @@ struct ModemSnapshot: Equatable {
     var simSlot: Int?
     /// True only for known dual-slot firmware that also answered AT+QUIMSLOT?.
     var simSlotSwitchingSupported: Bool = false
+    /// Occupied slots in module SMS memory (ME), from AT+CPMS?.
+    var meStorageUsed: Int?
+    /// Capacity of module SMS memory (ME), from AT+CPMS?.
+    var meStorageTotal: Int?
 
     var signalBars: Int {
         guard let signalDBm else { return 0 }
@@ -1111,6 +1115,44 @@ struct ModemStoredPDU {
     let declaredLength: Int?
     let rawPDU: String
     let storage: String?
+}
+
+struct ModemMEStorageSlot: Identifiable, Equatable {
+    var index: Int
+    var status: Int
+    var rawPDU: String
+    var sender: String?
+    var body: String?
+    var timestamp: Date?
+    var isConcatenatedFragment: Bool
+
+    var id: String { "\(index)-\(rawPDU)" }
+
+    var isUnread: Bool { status == 0 }
+}
+
+struct ModemMEStorageSnapshot: Equatable {
+    var used: Int = 0
+    var total: Int = 0
+    var slots: [ModemMEStorageSlot] = []
+    var lastError: String?
+    var refreshedAt: Date?
+
+    var isFull: Bool { total > 0 && used >= total }
+    var isNearlyFull: Bool { total > 0 && used * 5 >= total * 4 }
+}
+
+enum MEStorageAutoClearPolicy {
+    static let defaultEnabled = true
+    static let releasableStorages: Set<String> = ["ME", "MT"]
+
+    static func referencesToRelease(
+        from references: [ModemPDUReference],
+        enabled: Bool
+    ) -> [ModemPDUReference] {
+        guard enabled else { return [] }
+        return references.filter { releasableStorages.contains($0.storage.uppercased()) }
+    }
 }
 
 struct ModemPDUReference: Codable, Hashable {

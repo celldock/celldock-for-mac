@@ -1151,6 +1151,53 @@ final class ModemService {
         }
     }
 
+    func refreshMEStorage(completion: @escaping (ModemMEStorageSnapshot) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let snapshot = self.readMEStorageSnapshot()
+            DispatchQueue.main.async { completion(snapshot) }
+        }
+    }
+
+    func clearMEStorage(completion: @escaping (ModemActionResult) -> Void) {
+        queue.async { [weak self] in
+            guard let self, self.isOpen else {
+                DispatchQueue.main.async {
+                    completion(.failure(L10n.tr("模块未连接，无法清除 ME 短信存储。")))
+                }
+                return
+            }
+            let originalStorage = self.currentMessageStorage
+            guard self.selectMessageStorage("ME") else {
+                DispatchQueue.main.async {
+                    completion(.failure(L10n.tr("无法切换到模组 ME 存储区。")))
+                }
+                return
+            }
+            let deletion = self.command("AT+CMGD=1,4", timeout: 15_000)
+            let usageResponse = self.command("AT+CPMS?", timeout: 3_000)
+            if let originalStorage { _ = self.selectMessageStorage(originalStorage) }
+            self.refreshMEStorageUsageOnSnapshot()
+            self.needsImmediateMessagePoll = true
+            if !deletion.isSuccess {
+                DispatchQueue.main.async {
+                    completion(.failure(deletion.error ?? L10n.tr("模组拒绝清除 ME 存储。")))
+                }
+                return
+            }
+            if let usage = ATResponseParser.parseCPMSMem1Usage(usageResponse.output),
+               usage.used > 0 {
+                DispatchQueue.main.async {
+                    completion(.failure(L10n.tr("已发送清除命令，但 ME 中仍有 %lld 条短信。", Int64(usage.used))))
+                }
+                return
+            }
+            DispatchQueue.main.async {
+                completion(.success(L10n.tr("已清除模组 ME 中的短信，本地记录仍保留。")))
+            }
+        }
+    }
+
     func configureECM(completion: @escaping (ModemActionResult) -> Void) {
         queue.async { [weak self] in
             guard let self, self.isOpen, let modem = self.modem else {
@@ -3754,7 +3801,70 @@ final class ModemService {
             let isInitialStorageSync = messageStorageSyncTracker.markSuccessfulPoll(of: storage)
             publishMessages(messages, isInitial: isInitialStorageSync)
         }
+        refreshMEStorageUsageOnSnapshot()
         if let originalStorage { _ = selectMessageStorage(originalStorage) }
+        if snapshot.state == .connected {
+            publishSnapshot(snapshot)
+        }
+    }
+
+    private func refreshMEStorageUsageOnSnapshot() {
+        guard isOpen else { return }
+        let originalStorage = currentMessageStorage
+        guard selectMessageStorage("ME") else { return }
+        let response = command("AT+CPMS?", timeout: 3_000)
+        if let usage = ATResponseParser.parseCPMSMem1Usage(response.output) {
+            snapshot.meStorageUsed = usage.used
+            snapshot.meStorageTotal = usage.total
+        }
+        if let originalStorage { _ = selectMessageStorage(originalStorage) }
+    }
+
+    private func readMEStorageSnapshot() -> ModemMEStorageSnapshot {
+        var result = ModemMEStorageSnapshot(refreshedAt: Date())
+        guard isOpen else {
+            result.lastError = L10n.tr("模块未连接，无法读取 ME 存储。")
+            return result
+        }
+        let originalStorage = currentMessageStorage
+        guard selectMessageStorage("ME") else {
+            result.lastError = L10n.tr("无法切换到模组 ME 存储区。")
+            return result
+        }
+        let usageResponse = command("AT+CPMS?", timeout: 3_000)
+        if let usage = ATResponseParser.parseCPMSMem1Usage(usageResponse.output) {
+            result.used = usage.used
+            result.total = usage.total
+            snapshot.meStorageUsed = usage.used
+            snapshot.meStorageTotal = usage.total
+        } else {
+            result.lastError = usageResponse.error ?? L10n.tr("无法读取 ME 存储占用。")
+        }
+        let listResponse = command("AT+CMGL=4", timeout: 10_000, capacity: 256 * 1_024)
+        if listResponse.isSuccess {
+            result.slots = ATResponseParser.parseCMGL(listResponse.output).map { item in
+                let decoded = try? SMSPDUDecoder.decode(item.rawPDU)
+                return ModemMEStorageSlot(
+                    index: item.index,
+                    status: item.status,
+                    rawPDU: item.rawPDU,
+                    sender: decoded?.sender,
+                    body: decoded?.body,
+                    timestamp: decoded?.timestamp,
+                    isConcatenatedFragment: decoded?.concatenation != nil
+                )
+            }
+            if result.total == 0 {
+                result.used = result.slots.count
+            }
+        } else if result.lastError == nil {
+            result.lastError = listResponse.error ?? L10n.tr("无法列出 ME 中的短信。")
+        }
+        if let originalStorage { _ = selectMessageStorage(originalStorage) }
+        if snapshot.state == .connected {
+            publishSnapshot(snapshot)
+        }
+        return result
     }
 
     private func readPendingEvents(timeout: Int32 = 25) -> String {

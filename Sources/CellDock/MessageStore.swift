@@ -171,6 +171,62 @@ final class MessageStore: ObservableObject {
         if changed { save() }
     }
 
+    func clearModemReferences(for ids: Set<SMSMessage.ID>) {
+        guard !ids.isEmpty else { return }
+        var changed = false
+        for index in messages.indices where ids.contains(messages[index].id) {
+            if !messages[index].effectiveModemReferences.isEmpty ||
+                !messages[index].modemIndices.isEmpty ||
+                messages[index].modemStorage != nil {
+                messages[index].clearModemReferences()
+                changed = true
+            }
+        }
+        if changed { save() }
+    }
+
+    func removeModemReferences(
+        for ids: Set<SMSMessage.ID>,
+        storages: Set<String>
+    ) {
+        let normalized = Set(storages.map { $0.uppercased() })
+        guard !ids.isEmpty, !normalized.isEmpty else { return }
+        var changed = false
+        for index in messages.indices where ids.contains(messages[index].id) {
+            let references = messages[index].effectiveModemReferences
+            let remaining = references.filter {
+                !normalized.contains($0.storage.uppercased())
+            }
+            guard remaining.count != references.count else { continue }
+            if remaining.isEmpty {
+                messages[index].clearModemReferences()
+            } else {
+                messages[index].replaceModemReferences(with: remaining)
+            }
+            changed = true
+        }
+        if changed { save() }
+    }
+
+    func clearModemReferences(
+        for moduleID: CellularModuleID,
+        storages: Set<String>
+    ) {
+        let normalized = Set(storages.map { $0.uppercased() })
+        guard !normalized.isEmpty else { return }
+        var changed = false
+        for index in messages.indices where messages[index].moduleID == moduleID {
+            let references = messages[index].effectiveModemReferences
+            guard !references.isEmpty,
+                  references.allSatisfy({ normalized.contains($0.storage.uppercased()) }) else {
+                continue
+            }
+            messages[index].clearModemReferences()
+            changed = true
+        }
+        if changed { save() }
+    }
+
     func invalidateModemReferences(for moduleID: CellularModuleID) {
         var changed = false
         for index in messages.indices where

@@ -37,6 +37,7 @@ struct SIMManagementView: View {
     @State private var revealedPhoneNumberKey: String?
     @State private var pendingSIMSlot: Int?
     @State private var pendingSMSServiceCenter: SMSServiceCenterAdvisor.Recommendation?
+    @State private var isConfirmingClearMEStorage = false
     @State private var showingAddESIM = false
     @State private var renamingProfile: ESIMProfile?
     @State private var deletingProfile: ESIMProfile?
@@ -72,6 +73,16 @@ struct SIMManagementView: View {
         }
         .onChange(of: selectedEUICC.cardKind) { _, cardKind in
             if cardKind != .eUICC, selection == .esim { selection = .sim }
+        }
+        .onChange(of: selection) { _, pane in
+            if pane == .sim {
+                appState.refreshMEStorage(for: selectedModule?.id ?? selectedModuleID)
+            }
+        }
+        .onChange(of: selectedModuleID) { _, _ in
+            if selection == .sim {
+                appState.refreshMEStorage(for: selectedModule?.id ?? selectedModuleID)
+            }
         }
         .task(id: selectedModuleID) {
             previousOverviewCounters = nil
@@ -195,6 +206,18 @@ struct SIMManagementView: View {
                 recommendation.current,
                 recommendation.recommended
             ))
+        }
+        .alert(
+            L10n.tr("清除模组 ME 存储？"),
+            isPresented: $isConfirmingClearMEStorage
+        ) {
+            Button("取消", role: .cancel) { isConfirmingClearMEStorage = false }
+            Button(L10n.tr("清除 ME"), role: .destructive) {
+                isConfirmingClearMEStorage = false
+                appState.clearMEStorage(for: selectedModule?.id ?? selectedModuleID)
+            }
+        } message: {
+            Text(L10n.tr("将删除模组 ME 中的全部短信。CellDock 本地已保存的记录会保留。"))
         }
     }
 
@@ -581,6 +604,7 @@ struct SIMManagementView: View {
                         basicInformationCard
                         identifierCard
                         serviceCard
+                        meStorageCard
                     } else if selection == .esim {
                         esimOverviewCard
                         esimProfilesCard
@@ -1871,6 +1895,167 @@ struct SIMManagementView: View {
             imsi: selectedModem.simIMSI,
             serviceCenter: selectedModem.smsServiceCenter
         )
+    }
+
+    private var selectedMEStorage: ModemMEStorageSnapshot {
+        let detailed = appState.meStorageSnapshot(for: selectedModule?.id ?? selectedModuleID)
+        if detailed.refreshedAt != nil || detailed.lastError != nil {
+            return detailed
+        }
+        return ModemMEStorageSnapshot(
+            used: selectedModem.meStorageUsed ?? 0,
+            total: selectedModem.meStorageTotal ?? 0
+        )
+    }
+
+    private var meStorageCard: some View {
+        let storage = selectedMEStorage
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(L10n.tr("模组短信存储（ME）"))
+                    .font(.appBodyStrong)
+                Spacer(minLength: 8)
+                Text(meStorageOccupancyText(storage))
+                    .font(.appCallout.monospacedDigit())
+                    .foregroundStyle(meStorageOccupancyColor(storage))
+            }
+            .padding(.bottom, 8)
+
+            Text(L10n.tr("查看模组内存中的短信占用，并在需要时清空。已保存到本机的短信不会被删除。"))
+                .font(.appCaption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 10)
+
+            if storage.isFull {
+                Text(L10n.tr("ME 存储已满，新短信可能无法接收。"))
+                    .font(.appCaption)
+                    .foregroundStyle(.red)
+                    .padding(.bottom, 8)
+            } else if storage.isNearlyFull {
+                Text(L10n.tr("ME 存储接近占满，建议尽快清理。"))
+                    .font(.appCaption)
+                    .foregroundStyle(.orange)
+                    .padding(.bottom, 8)
+            }
+
+            if let error = storage.lastError {
+                Text(error)
+                    .font(.appCaption)
+                    .foregroundStyle(.red)
+                    .padding(.bottom, 8)
+            } else if !selectedModem.isConnected {
+                Text(L10n.tr("模块未连接"))
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 8)
+            } else if storage.slots.isEmpty {
+                Text(storage.refreshedAt == nil ? L10n.tr("正在读取 ME 存储…") : L10n.tr("ME 中没有短信。"))
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 8)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(storage.slots) { slot in
+                        meStorageSlotRow(slot)
+                        if slot.id != storage.slots.last?.id {
+                            Divider()
+                        }
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                if appState.isRefreshingMEStorage || appState.isClearingMEStorage {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Button(L10n.tr("刷新 ME")) {
+                    appState.refreshMEStorage(for: selectedModule?.id ?? selectedModuleID)
+                }
+                .adaptiveGlassButton()
+                .controlSize(.small)
+                .disabled(!selectedModem.isConnected || appState.isRefreshingMEStorage || appState.isClearingMEStorage)
+
+                Button(L10n.tr("清除 ME"), role: .destructive) {
+                    isConfirmingClearMEStorage = true
+                }
+                .adaptiveGlassButton()
+                .controlSize(.small)
+                .disabled(
+                    !selectedModem.isConnected ||
+                        appState.isClearingMEStorage ||
+                        (storage.used == 0 && storage.slots.isEmpty)
+                )
+            }
+        }
+        .adaptiveGlassCard()
+        .onAppear {
+            appState.refreshMEStorage(for: selectedModule?.id ?? selectedModuleID)
+        }
+    }
+
+    private func meStorageOccupancyText(_ storage: ModemMEStorageSnapshot) -> String {
+        if storage.total > 0 {
+            return L10n.tr("已用 %lld / %lld", Int64(storage.used), Int64(storage.total))
+        }
+        if let used = selectedModem.meStorageUsed, let total = selectedModem.meStorageTotal, total > 0 {
+            return L10n.tr("已用 %lld / %lld", Int64(used), Int64(total))
+        }
+        return L10n.tr("尚未读取")
+    }
+
+    private func meStorageOccupancyColor(_ storage: ModemMEStorageSnapshot) -> Color {
+        if storage.isFull { return .red }
+        if storage.isNearlyFull { return .orange }
+        return .secondary
+    }
+
+    private func meStorageSlotRow(_ slot: ModemMEStorageSlot) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(L10n.tr("索引 %lld", Int64(slot.index)))
+                    .font(.appCaption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text(slot.isUnread ? L10n.tr("未读") : L10n.tr("已读"))
+                    .font(.appCaption)
+                    .foregroundStyle(slot.isUnread ? .blue : .secondary)
+                if slot.isConcatenatedFragment {
+                    Text(L10n.tr("分段短信"))
+                        .font(.appCaption)
+                        .foregroundStyle(.orange)
+                }
+                Spacer(minLength: 8)
+                if let timestamp = slot.timestamp {
+                    Text(verbatim: timestamp.formatted(date: .abbreviated, time: .shortened))
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(verbatim: meStorageSlotSender(slot))
+                .font(.appCallout)
+            Text(verbatim: meStorageSlotBody(slot))
+                .font(.appCaption)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func meStorageSlotSender(_ slot: ModemMEStorageSlot) -> String {
+        guard let sender = slot.sender, !sender.isEmpty else {
+            return L10n.tr("无法解码")
+        }
+        return appState.privacyPresentation.phoneNumber(sender)
+    }
+
+    private func meStorageSlotBody(_ slot: ModemMEStorageSlot) -> String {
+        guard let body = slot.body else {
+            return L10n.tr("无法解码")
+        }
+        return appState.privacyPresentation.messageText(body)
     }
 
     private var moduleInformationCard: some View {
