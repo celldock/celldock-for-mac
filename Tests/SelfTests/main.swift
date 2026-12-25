@@ -2082,6 +2082,19 @@ do {
         "Baiwang product string did not take priority over a Quectel vendor string"
     )
     try expect(
+        ModemHardwareFamily.classify(vendorName: "BAIWANG", productName: "EG25G_QDC507") ==
+            .baiwangInjectedVoice,
+        "Baiwang EG25G_QDC507 did not select injected voice"
+    )
+    try expect(
+        ModemHardwareFamily.classify(vendorName: "BAIWANG", productName: "unknown") == .unknown,
+        "Baiwang vendor alone should not select injected voice"
+    )
+    try expect(
+        ModemHardwareFamily.classify(vendorName: nil, productName: "EG25G_QDC507") == .unknown,
+        "EG25G_QDC507 alone should not select injected voice"
+    )
+    try expect(
         ModemHardwareFamily.classify(vendorName: nil, productName: "unknown") == .unknown,
         "unknown USB strings were classified as a supported hardware family"
     )
