@@ -172,6 +172,9 @@ final class AppState: ObservableObject {
     @Published var isChangingIncomingCallSetting = false
     @Published var isChangingVoiceCallSetting = false
     @Published var isChangingSMSServiceCenter = false
+    @Published private(set) var meStorageSnapshots: [CellularModuleID: ModemMEStorageSnapshot] = [:]
+    @Published private(set) var isRefreshingMEStorage = false
+    @Published private(set) var isClearingMEStorage = false
     /// The module that is switching SIM slots and the slot it is moving to.
     @Published private(set) var simSlotSwitch: SIMSlotSwitchProgress?
     @Published var isSendingMessage = false
@@ -182,6 +185,7 @@ final class AppState: ObservableObject {
     @Published private(set) var requestedMessageDetailID: SMSMessage.ID?
     @Published private(set) var hideMenuBarIconWhenDisconnected: Bool
     @Published private(set) var autoDeleteReadVerificationMessages: Bool
+    @Published private(set) var automaticallyClearMEStorageAfterReceive: Bool
     @Published private(set) var automaticallyRecordCalls: Bool
     @Published private(set) var isPresentationPrivacyEnabled: Bool
     @Published private(set) var isMenuBarStatusItemVisible: Bool
@@ -255,6 +259,8 @@ final class AppState: ObservableObject {
     private static let showsMenuBarNetworkSpeedKey = "ShowsMenuBarNetworkSpeed.v1"
     private static let autoDeleteReadVerificationMessagesKey =
         "AutoDeleteReadVerificationMessages.v1"
+    private static let automaticallyClearMEStorageAfterReceiveKey =
+        "AutomaticallyClearMEStorageAfterReceive.v1"
     private static let automaticallyRecordCallsKey = "AutomaticallyRecordCalls.v1"
 
     init() {
@@ -264,6 +270,15 @@ final class AppState: ObservableObject {
         autoDeleteReadVerificationMessages = UserDefaults.standard.bool(
             forKey: Self.autoDeleteReadVerificationMessagesKey
         )
+        if UserDefaults.standard.object(
+            forKey: Self.automaticallyClearMEStorageAfterReceiveKey
+        ) == nil {
+            automaticallyClearMEStorageAfterReceive = MEStorageAutoClearPolicy.defaultEnabled
+        } else {
+            automaticallyClearMEStorageAfterReceive = UserDefaults.standard.bool(
+                forKey: Self.automaticallyClearMEStorageAfterReceiveKey
+            )
+        }
         automaticallyRecordCalls = UserDefaults.standard.bool(
             forKey: Self.automaticallyRecordCallsKey
         )
@@ -1246,6 +1261,9 @@ final class AppState: ObservableObject {
             messages = updatedMessages
             scheduleVerificationAutoDelete()
         }
+        if automaticallyClearMEStorageAfterReceive {
+            releaseModemCopies(of: taggedMessages, moduleID: moduleID)
+        }
         guard !isInitialSync else { return }
         for message in newMessages {
             alertSounds.playMessageAlert()
@@ -1257,6 +1275,95 @@ final class AppState: ObservableObject {
             if !message.isOutgoing {
                 SMSForwardingService.shared.forward(message)
             }
+        }
+    }
+
+    func meStorageSnapshot(for moduleID: CellularModuleID?) -> ModemMEStorageSnapshot {
+        guard let moduleID else { return ModemMEStorageSnapshot() }
+        return meStorageSnapshots[moduleID] ?? ModemMEStorageSnapshot()
+    }
+
+    func refreshMEStorage(for moduleID: CellularModuleID?) {
+        let resolved = communicationModuleID(requested: moduleID)
+        guard let service = modemService(for: resolved) else {
+            meStorageSnapshots[resolved] = ModemMEStorageSnapshot(
+                lastError: L10n.tr("所选模组尚未就绪，无法读取 ME 存储。")
+            )
+            return
+        }
+        isRefreshingMEStorage = true
+        service.refreshMEStorage { [weak self] snapshot in
+            guard let self else { return }
+            self.isRefreshingMEStorage = false
+            self.meStorageSnapshots[resolved] = snapshot
+        }
+    }
+
+    func clearMEStorage(for moduleID: CellularModuleID?) {
+        let resolved = communicationModuleID(requested: moduleID)
+        guard !isClearingMEStorage else { return }
+        guard let service = modemService(for: resolved) else {
+            presentTransientMessage(L10n.tr("所选模组尚未就绪，无法清除 ME 存储。"), isError: true)
+            return
+        }
+        isClearingMEStorage = true
+        service.clearMEStorage { [weak self] result in
+            guard let self else { return }
+            self.isClearingMEStorage = false
+            if case .success = result {
+                self.messageStore.clearModemReferences(
+                    for: resolved,
+                    storages: ["ME", "MT"]
+                )
+                self.messages = self.messageStore.messages
+            }
+            self.show(result)
+            self.refreshMEStorage(for: resolved)
+        }
+    }
+
+    private func releaseModemCopies(
+        of incoming: [SMSMessage],
+        moduleID: CellularModuleID
+    ) {
+        let storedMessages = incoming.filter {
+            !MEStorageAutoClearPolicy.referencesToRelease(
+                from: $0.effectiveModemReferences,
+                enabled: true
+            ).isEmpty
+        }
+        let references = storedMessages.flatMap {
+            MEStorageAutoClearPolicy.referencesToRelease(
+                from: $0.effectiveModemReferences,
+                enabled: true
+            )
+        }
+        guard !references.isEmpty, let service = modemService(for: moduleID) else { return }
+        service.deleteMessage(references: references) { [weak self] result in
+            guard let self else { return }
+            if case .success = result {
+                self.messageStore.removeModemReferences(
+                    for: Set(storedMessages.map(\.id)),
+                    storages: MEStorageAutoClearPolicy.releasableStorages
+                )
+                self.messages = self.messageStore.messages
+            } else if case let .failure(message) = result {
+                NSLog("CellDock saved SMS locally but could not free module storage: %@", message)
+            }
+            self.refreshMEStorage(for: moduleID)
+        }
+    }
+
+    private func releaseStoredMECopies() {
+        let grouped = Dictionary(
+            grouping: messageStore.messages.compactMap { message -> (CellularModuleID, SMSMessage)? in
+                guard let moduleID = message.moduleID else { return nil }
+                return (moduleID, message)
+            },
+            by: \.0
+        )
+        for (moduleID, pairs) in grouped {
+            releaseModemCopies(of: pairs.map(\.1), moduleID: moduleID)
         }
     }
 
@@ -2456,6 +2563,18 @@ final class AppState: ObservableObject {
             messages = messageStore.messages
         }
         scheduleVerificationAutoDelete()
+    }
+
+    func setAutomaticallyClearMEStorageAfterReceive(_ enabled: Bool) {
+        guard automaticallyClearMEStorageAfterReceive != enabled else { return }
+        automaticallyClearMEStorageAfterReceive = enabled
+        UserDefaults.standard.set(
+            enabled,
+            forKey: Self.automaticallyClearMEStorageAfterReceiveKey
+        )
+        if enabled {
+            releaseStoredMECopies()
+        }
     }
 
     func setAutomaticallyRecordCalls(_ enabled: Bool) {

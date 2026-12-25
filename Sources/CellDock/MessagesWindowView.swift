@@ -13,6 +13,7 @@ struct MessagesWindowView: View {
     @State private var unreadOnly = false
     @State private var isComposingNew = false
     @State private var newDestination = ""
+    @State private var isConfirmingClearMEStorage = false
     @FocusState private var listFocused: Bool
 
     var body: some View {
@@ -78,6 +79,18 @@ struct MessagesWindowView: View {
             isComposingNew = false
             markSelectedConversationRead()
         }
+        .alert(
+            L10n.tr("清除模组 ME 存储？"),
+            isPresented: $isConfirmingClearMEStorage
+        ) {
+            Button("取消", role: .cancel) { isConfirmingClearMEStorage = false }
+            Button(L10n.tr("清除 ME"), role: .destructive) {
+                isConfirmingClearMEStorage = false
+                appState.clearMEStorage(for: appState.currentCommunicationModuleID)
+            }
+        } message: {
+            Text(L10n.tr("将删除模组 ME 中的全部短信。CellDock 本地已保存的记录会保留。"))
+        }
     }
 
     private func conversationSidebar(resolver: LineAppearanceResolver) -> some View {
@@ -105,6 +118,12 @@ struct MessagesWindowView: View {
             )
             .padding(.horizontal, 14)
             .padding(.bottom, 10)
+
+            if let banner = meStorageBanner {
+                meStorageBannerView(banner)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
+            }
 
             Divider()
 
@@ -143,6 +162,46 @@ struct MessagesWindowView: View {
         }
         .communicationSidebarColumnStyle()
         .communicationModuleFloatingSidebar()
+    }
+
+    private var meStorageBanner: (used: Int, total: Int, isFull: Bool)? {
+        let snapshot = appState.currentCommunicationModemSnapshot
+        guard let used = snapshot.meStorageUsed,
+              let total = snapshot.meStorageTotal,
+              total > 0,
+              used * 5 >= total * 4 else {
+            return nil
+        }
+        return (used, total, used >= total)
+    }
+
+    private func meStorageBannerView(_ banner: (used: Int, total: Int, isFull: Bool)) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(
+                banner.isFull
+                    ? L10n.tr("ME 存储已满，新短信可能无法接收。")
+                    : L10n.tr("ME 存储接近占满，建议尽快清理。")
+            )
+            .font(.appCaption)
+            .foregroundStyle(banner.isFull ? .red : .orange)
+            .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Text(L10n.tr("已用 %lld / %lld", Int64(banner.used), Int64(banner.total)))
+                    .font(.appCaption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(L10n.tr("清除 ME"), role: .destructive) {
+                    isConfirmingClearMEStorage = true
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .disabled(appState.isClearingMEStorage)
+            }
+        }
+        .padding(10)
+        .background((banner.isFull ? Color.red : Color.orange).opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     @ViewBuilder

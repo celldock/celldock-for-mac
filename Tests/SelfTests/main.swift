@@ -1773,6 +1773,61 @@ do {
         ATResponseParser.parseCPMSStorage("+CPMS: \"ME\",1,255,\"ME\",1,255\r\nOK") == "ME",
         "CPMS storage"
     )
+    let namedUsage = ATResponseParser.parseCPMSMem1Usage(
+        "+CPMS: \"ME\",23,23,\"ME\",23,23,\"ME\",23,23\r\nOK"
+    )
+    try expect(
+        namedUsage?.storage == "ME" && namedUsage?.used == 23 && namedUsage?.total == 23,
+        "named CPMS ME usage"
+    )
+    let numericUsage = ATResponseParser.parseCPMSMem1Usage("+CPMS: 0,23,0,23,0,23\r\nOK")
+    try expect(
+        numericUsage?.storage == nil && numericUsage?.used == 0 && numericUsage?.total == 23,
+        "numeric CPMS usage"
+    )
+    try expect(MEStorageAutoClearPolicy.defaultEnabled, "ME auto-clear defaults on")
+    let meReference = ModemPDUReference(
+        storedPDU: ModemStoredPDU(
+            index: 3,
+            status: 1,
+            declaredLength: nil,
+            rawPDU: "00",
+            storage: "ME"
+        )
+    )
+    let smReference = ModemPDUReference(
+        storedPDU: ModemStoredPDU(
+            index: 4,
+            status: 1,
+            declaredLength: nil,
+            rawPDU: "00",
+            storage: "SM"
+        )
+    )
+    let mtReference = ModemPDUReference(
+        storedPDU: ModemStoredPDU(
+            index: 5,
+            status: 1,
+            declaredLength: nil,
+            rawPDU: "00",
+            storage: "mt"
+        )
+    )
+    try expect(meReference != nil && smReference != nil && mtReference != nil, "ME auto-clear test references")
+    try expect(
+        MEStorageAutoClearPolicy.referencesToRelease(
+            from: [meReference!, smReference!, mtReference!],
+            enabled: false
+        ).isEmpty,
+        "ME auto-clear disabled keeps modem copies"
+    )
+    try expect(
+        MEStorageAutoClearPolicy.referencesToRelease(
+            from: [meReference!, smReference!, mtReference!],
+            enabled: true
+        ).map(\.storage) == ["ME", "MT"],
+        "ME auto-clear releases ME and MT copies only"
+    )
     try expect(
         ModemMessageStorageCapabilities.readableStorages(
             from: "+CPMS: (\"SM\",\"ME\",\"MT\"),(\"SM\"),(\"SM\",\"ME\")\r\nOK"
