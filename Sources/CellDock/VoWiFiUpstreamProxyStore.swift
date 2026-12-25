@@ -61,12 +61,15 @@ final class VoWiFiUpstreamProxyStore: ObservableObject {
 
     @Published private(set) var configurations: [VoWiFiUpstreamProxyConfiguration]
     @Published private(set) var routes: [String: VoWiFiUpstreamRoute]
+    /// ePDG addresses entered by the person, keyed by module IMEI like `routes`.
+    @Published private(set) var epdgHosts: [String: String]
     @Published private(set) var probeStates: [UUID: VoWiFiUpstreamProbeState] = [:]
 
     private let defaults: UserDefaults
     private let credentials = VoWiFiUpstreamCredentialStore()
     private let configurationsKey = "VoWiFiUpstreamProxies.v1"
     private let routesKey = "VoWiFiUpstreamRoutes.v1"
+    private let epdgHostsKey = "VoWiFiEPDGHosts.v1"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -76,6 +79,7 @@ final class VoWiFiUpstreamProxyStore: ObservableObject {
         routes = defaults.data(forKey: routesKey).flatMap {
             try? JSONDecoder().decode([String: VoWiFiUpstreamRoute].self, from: $0)
         } ?? [:]
+        epdgHosts = defaults.dictionary(forKey: epdgHostsKey) as? [String: String] ?? [:]
     }
 
     func route(for moduleIMEI: String) -> VoWiFiUpstreamRoute {
@@ -85,6 +89,14 @@ final class VoWiFiUpstreamProxyStore: ObservableObject {
     func setRoute(_ route: VoWiFiUpstreamRoute, for moduleIMEI: String) throws {
         routes[moduleIMEI] = route
         try persistRoutes()
+    }
+
+    func epdgHost(for moduleIMEI: String) -> String? { epdgHosts[moduleIMEI] }
+
+    /// Pass nil to go back to the address derived from the SIM.
+    func setEPDGHost(_ host: String?, for moduleIMEI: String) {
+        epdgHosts[moduleIMEI] = host
+        defaults.set(epdgHosts, forKey: epdgHostsKey)
     }
 
     func password(for id: UUID) -> String? { try? credentials.password(for: id) }

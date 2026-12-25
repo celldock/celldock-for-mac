@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public enum CellDockNetworkIPC {
@@ -8,7 +9,7 @@ public enum CellDockNetworkIPC {
     /// Bump whenever either the helper or its installed VoWiFi runtime changes;
     /// the identity mismatch is what makes the app run the authenticated
     /// installer and replace both root-owned executables atomically.
-    public static let helperBuildVersion = 17
+    public static let helperBuildVersion = 18
     public static let helperIdentity = "CellDock Network Helper/\(helperBuildVersion)"
     public static let helperLabel = "app.celldock.mac.network.helper"
     public static let helperExecutableName = "CellDockNetworkHelper"
@@ -25,8 +26,10 @@ public enum CellDockModemNetworkIdentity {
     }
 
     public static let supportedUSBIdentities: [USBIdentity] = [
-        // Quectel QDC507.
+        // Quectel QDC507, EC20, EC25 and EG25.
         USBIdentity(vendorID: 0x2C7C, productID: 0x0125),
+        // Quectel EC21 and EG21 in ECM mode (usbnet 1).
+        USBIdentity(vendorID: 0x2C7C, productID: 0x0121),
         // Quectel RM520N-GL in ECM mode (usbnet 1).
         USBIdentity(vendorID: 0x2C7C, productID: 0x0801)
     ]
@@ -35,7 +38,7 @@ public enum CellDockModemNetworkIdentity {
     /// modem interface. This is the only identifier that survives once the
     /// hardware is detached.
     public static let knownInterfaceNameFragments = [
-        "baiwang", "qdc507", "quectel", "ec25", "eg25", "rm520"
+        "baiwang", "qdc507", "quectel", "ec20", "ec21", "ec25", "eg21", "eg25", "rm520"
     ]
 
     public static func isSupported(vendorID: Int, productID: Int) -> Bool {
@@ -71,7 +74,12 @@ public enum CellDockModemNetworkIdentity {
         productID: Int,
         locationID: UInt32
     ) -> String {
-        let model = vendorID == 0x2C7C && productID == 0x0801 ? "RM520N-GL" : "QDC507"
+        let model: String
+        switch (vendorID, productID) {
+        case (0x2C7C, 0x0801): model = "RM520N-GL"
+        case (0x2C7C, 0x0121): model = "EC21/EG21"
+        default: model = "QDC507"
+        }
         return "\(model) 蜂窝网络 \(String(locationID, radix: 16))"
     }
 }
@@ -244,6 +252,44 @@ public enum CellDockNetworkResultCode: Int {
     case dhcpTimeout = 3
 }
 
+/// Checks an ePDG address typed by the person. The app uses it for the input
+/// field and the root helper repeats it, because the value reaches a process
+/// that runs as root.
+public enum VoWiFiEPDGHostPolicy {
+    /// The trimmed, lowercased host name or IP address, or nil when it is
+    /// neither. Ports, URLs and local addresses are refused.
+    public static func normalized(_ value: String) -> String? {
+        let host = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !host.isEmpty, host.utf8.count <= 253 else { return nil }
+
+        var ipv4 = in_addr()
+        if inet_pton(AF_INET, host, &ipv4) == 1 {
+            let first = UInt32(bigEndian: ipv4.s_addr) >> 24
+            return first == 0 || first == 127 || first >= 224 ? nil : host
+        }
+        var ipv6 = in6_addr()
+        if inet_pton(AF_INET6, host, &ipv6) == 1 {
+            let bytes = withUnsafeBytes(of: &ipv6) { Array($0) }
+            let isLocal = bytes.dropLast().allSatisfy { $0 == 0 } && bytes[15] <= 1
+            let isMapped = bytes.prefix(10).allSatisfy { $0 == 0 } &&
+                bytes[10] == 0xFF && bytes[11] == 0xFF
+            return isLocal || isMapped || bytes[0] == 0xFF ? nil : host
+        }
+
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2,
+              labels.last?.contains(where: { ("a" ... "z").contains($0) }) == true,
+              labels.allSatisfy({ label in
+                  (1 ... 63).contains(label.utf8.count) &&
+                      label.first != "-" && label.last != "-" &&
+                      label.allSatisfy {
+                          ("a" ... "z").contains($0) || ("0" ... "9").contains($0) || $0 == "-"
+                      }
+              }) else { return nil }
+        return host
+    }
+}
+
 public struct VoWiFiHostStartRequest: Codable, Equatable, Sendable {
     public let runtimeKey: String
     public let sessionID: String
@@ -253,6 +299,8 @@ public struct VoWiFiHostStartRequest: Codable, Equatable, Sendable {
     public let outerGateway: String?
     public let outerLocalIP: String?
     public let proxyURL: String?
+    /// ePDG to use instead of the one derived from the SIM's home network.
+    public let epdgHost: String?
     public let tunMTU: Int
 
     public init(
@@ -264,6 +312,7 @@ public struct VoWiFiHostStartRequest: Codable, Equatable, Sendable {
         outerGateway: String?,
         outerLocalIP: String?,
         proxyURL: String?,
+        epdgHost: String? = nil,
         tunMTU: Int = 1_280
     ) {
         self.runtimeKey = runtimeKey
@@ -274,6 +323,7 @@ public struct VoWiFiHostStartRequest: Codable, Equatable, Sendable {
         self.outerGateway = outerGateway
         self.outerLocalIP = outerLocalIP
         self.proxyURL = proxyURL
+        self.epdgHost = epdgHost
         self.tunMTU = tunMTU
     }
 }

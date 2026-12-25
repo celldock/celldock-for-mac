@@ -2896,6 +2896,33 @@ do {
     voiceSwitchModem.voiceDisableSetting = 2
     try expect(voiceSwitchModem.firmwareVoiceCallsEnabled == true, "voice_disable=2 was not shown as on")
     try expect(
+        ModemSnapshot(state: .connected, usbIdentity: "2c7c:0121", usbNetMode: 1)
+            .initialSetupState == .ready &&
+            ModemSnapshot(state: .connected, usbIdentity: "2C7C:0121", usbNetMode: 0)
+            .initialSetupState == .needsECMSwitch(0) &&
+            ModemSnapshot(state: .connected, usbIdentity: "2C7C:0121")
+            .initialSetupState == .inspecting,
+        "an EC21/EG21 was not accepted, or was offered more than the ECM switch"
+    )
+    for (value, expected) in [
+        (" ePDG.example.COM ", "epdg.example.com"), ("203.0.113.7", "203.0.113.7"),
+        ("2001:db8::7", "2001:db8::7"),
+    ] {
+        try expect(VoWiFiEPDGHostPolicy.normalized(value) == expected, "ePDG host \(value) was refused")
+    }
+    for value in [
+        "", "epdg", "127.0.0.1", "0.0.0.0", "::1", "::", "::ffff:127.0.0.1", "224.0.0.1",
+        "https://epdg.example.com", "epdg.example.com:500", "epdg..example.com",
+        "-a.example.com", "a b.example.com", "1.2.3", "epdg.example.com;id",
+    ] {
+        try expect(VoWiFiEPDGHostPolicy.normalized(value) == nil, "ePDG host \(value) was accepted")
+    }
+    try expect(
+        VoWiFiRuntimeStatus(lastErrorClass: "epdg_unpublished", lastReason: "raw text")
+            .localizedFailureReason != "raw text",
+        "an unpublished ePDG was not explained"
+    )
+    try expect(
         ModemSnapshot(
             state: .connected,
             usbIdentity: "2C7C:0802",
@@ -2905,6 +2932,7 @@ do {
     )
     try expect(
         CellDockModemNetworkIdentity.isSupported(vendorID: 0x2C7C, productID: 0x0125) &&
+            CellDockModemNetworkIdentity.isSupported(vendorID: 0x2C7C, productID: 0x0121) &&
             CellDockModemNetworkIdentity.isSupported(vendorID: 0x2C7C, productID: 0x0801) &&
             !CellDockModemNetworkIdentity.isSupported(vendorID: 0x2C7C, productID: 0x0800) &&
             !CellDockModemNetworkIdentity.isSupported(vendorID: 0x2CA3, productID: 0x0801),

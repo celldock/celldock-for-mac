@@ -1,3 +1,4 @@
+import CellDockNetworkIPC
 import SwiftUI
 
 enum NetworkToolsTab: String {
@@ -211,6 +212,7 @@ private struct VoWiFiDetailView: View {
     @ObservedObject private var upstreamStore = VoWiFiUpstreamProxyStore.shared
     @State private var showingUpstreamManager = false
     @State private var routeError: String?
+    @State private var epdgDraft = ""
 
     var body: some View {
         ScrollView {
@@ -219,6 +221,7 @@ private struct VoWiFiDetailView: View {
                     header
                     statusCard
                     upstreamCard
+                    epdgCard
                     if let problem = state.localizedProblem {
                         messageCard(problem)
                     }
@@ -228,6 +231,8 @@ private struct VoWiFiDetailView: View {
             .padding(28)
             .frame(maxWidth: 760, alignment: .leading)
         }
+        .onAppear { epdgDraft = savedEPDGHost ?? "" }
+        .onChange(of: moduleIdentity) { _, _ in epdgDraft = savedEPDGHost ?? "" }
         .sheet(isPresented: $showingUpstreamManager) {
             VoWiFiUpstreamProxyManagerView(controller: controller)
         }
@@ -349,6 +354,54 @@ private struct VoWiFiDetailView: View {
             }
         }
         .adaptiveGlassSurface(cornerRadius: 18, padding: 16, treatment: .regular)
+    }
+
+    private var epdgCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(L10n.tr("ePDG 地址"), systemImage: "server.rack")
+                .font(.appBodyStrong)
+            HStack(spacing: 8) {
+                TextField(L10n.tr("留空则按 SIM 卡自动选择"), text: $epdgDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .onSubmit(saveEPDGHost)
+                    .accessibilityIdentifier("VoWiFiEPDGHost")
+                Button(L10n.tr("保存"), action: saveEPDGHost)
+                    .disabled(!canSaveEPDGHost)
+                    .accessibilityIdentifier("VoWiFiSaveEPDGHost")
+            }
+            if !trimmedEPDGDraft.isEmpty, VoWiFiEPDGHostPolicy.normalized(epdgDraft) == nil {
+                Text(verbatim: L10n.tr("请输入域名或公网 IP 地址，不要包含端口。"))
+                    .font(.appCaption)
+                    .foregroundStyle(.red)
+            }
+            Text(verbatim: L10n.tr("部分运营商（包括中国大陆运营商）不在公共 DNS 中公布 ePDG，自动选择会失败。只填写运营商提供的地址；运营商仍可能拒绝未开通 VoWiFi 的 SIM 卡。"))
+                .font(.appCaption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .adaptiveGlassSurface(cornerRadius: 18, padding: 16, treatment: .regular)
+    }
+
+    private var savedEPDGHost: String? { upstreamStore.epdgHost(for: moduleIdentity) }
+
+    private var trimmedEPDGDraft: String {
+        epdgDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSaveEPDGHost: Bool {
+        guard state != .checking else { return false }
+        if trimmedEPDGDraft.isEmpty { return savedEPDGHost != nil }
+        guard let host = VoWiFiEPDGHostPolicy.normalized(epdgDraft) else { return false }
+        return host != savedEPDGHost
+    }
+
+    private func saveEPDGHost() {
+        guard canSaveEPDGHost else { return }
+        let host = VoWiFiEPDGHostPolicy.normalized(epdgDraft)
+        upstreamStore.setEPDGHost(host, for: moduleIdentity)
+        epdgDraft = host ?? ""
+        controller.reapplyUpstreamRoute(for: module.id)
     }
 
     private func messageCard(_ text: String) -> some View {

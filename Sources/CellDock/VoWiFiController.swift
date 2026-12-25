@@ -13,6 +13,7 @@ private struct VoWiFiMacHostIdentity: Equatable {
     let egressAddress: String?
     let gateway: String?
     let upstreamProxyID: UUID?
+    let epdgHost: String?
 }
 
 private struct VoWiFiMacHostSession {
@@ -199,7 +200,8 @@ final class VoWiFiController: ObservableObject {
             egressBSDName: egress.bsdName,
             egressAddress: egress.ipv4Address,
             gateway: egress.router,
-            upstreamProxyID: upstream?.id
+            upstreamProxyID: upstream?.id,
+            epdgHost: epdgHost(for: module)
         )
         hostSessions[moduleID] = VoWiFiMacHostSession(sessionID: sessionID, identity: identity)
         let request = VoWiFiHostStartRequest(
@@ -211,6 +213,7 @@ final class VoWiFiController: ObservableObject {
             outerGateway: egress.router,
             outerLocalIP: egress.ipv4Address,
             proxyURL: upstream.map(proxyURL),
+            epdgHost: identity.epdgHost,
             tunMTU: 1_280
         )
         hostClient.startVoWiFiHost(request, installKind: installKind) { [weak self] result in
@@ -433,8 +436,13 @@ final class VoWiFiController: ObservableObject {
             egressBSDName: egress.bsdName,
             egressAddress: egress.ipv4Address,
             gateway: egress.router,
-            upstreamProxyID: upstreamProxyID
+            upstreamProxyID: upstreamProxyID,
+            epdgHost: epdgHost(for: module)
         )
+    }
+
+    private func epdgHost(for module: CellularModuleSummary) -> String? {
+        upstreamStore.epdgHost(for: module.modem.moduleIMEI ?? module.id.rawValue)
     }
 
     private func upstreamSnapshot(

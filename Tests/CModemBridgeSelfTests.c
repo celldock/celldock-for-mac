@@ -17,6 +17,7 @@ int main(void) {
     assert(product_name[0] == '\0');
 
     assert(celldock_modem_is_supported_identity(0x2C7C, 0x0125) == 1);
+    assert(celldock_modem_is_supported_identity(0x2C7C, 0x0121) == 1);
     assert(celldock_modem_is_supported_identity(0x2C7C, 0x0801) == 1);
     assert(celldock_modem_is_supported_identity(0x2CA3, 0x4006) == 1);
     assert(celldock_modem_is_supported_identity(0x2C7C, 0x0800) == 0);

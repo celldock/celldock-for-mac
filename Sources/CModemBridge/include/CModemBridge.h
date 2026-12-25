@@ -42,7 +42,8 @@ size_t celldock_modem_copy_devices(CellDockModemDevice *devices, size_t capacity
 
 /*
  * Returns 1 for USB identities whose AT interface 2 CellDock can open:
- * Quectel QDC507 (2C7C:0125), Quectel RM520N-GL (2C7C:0801) and the
+ * Quectel QDC507/EC20/EC25/EG25 (2C7C:0125), Quectel EC21/EG21
+ * (2C7C:0121), Quectel RM520N-GL (2C7C:0801) and the
  * Baiwang module (2CA3:4006). Pure predicate; it does not touch IOKit.
  */
 int celldock_modem_is_supported_identity(uint16_t vendor_id, uint16_t product_id);

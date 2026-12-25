@@ -11,6 +11,7 @@ final class VoWiFiHostManager {
         let outerGateway: String?
         let outerLocalIP: String?
         let proxyURL: String?
+        let epdgHost: String?
         let statusPath: String
         let tunMTU: Int
 
@@ -22,6 +23,7 @@ final class VoWiFiHostManager {
             case outerGateway = "outer_gateway"
             case outerLocalIP = "outer_local_ip"
             case proxyURL = "proxy_url"
+            case epdgHost = "epdg_host"
             case statusPath = "status_path"
             case tunMTU = "tun_mtu"
         }
@@ -67,6 +69,7 @@ final class VoWiFiHostManager {
                 outerGateway: request.outerGateway,
                 outerLocalIP: request.outerLocalIP,
                 proxyURL: request.proxyURL,
+                epdgHost: request.epdgHost.flatMap(VoWiFiEPDGHostPolicy.normalized),
                 statusPath: statusPath,
                 tunMTU: request.tunMTU
             )
@@ -176,6 +179,8 @@ final class VoWiFiHostManager {
            !isIPAddress(gateway) { return false }
         if let localIP = request.outerLocalIP, !localIP.isEmpty,
            !isIPAddress(localIP) { return false }
+        if let epdgHost = request.epdgHost,
+           VoWiFiEPDGHostPolicy.normalized(epdgHost) == nil { return false }
         if let proxy = request.proxyURL, !proxy.isEmpty {
             guard let components = URLComponents(string: proxy),
                   components.scheme?.lowercased() == "socks5",

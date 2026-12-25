@@ -710,6 +710,12 @@ struct ModemSnapshot: Equatable {
             guard let usbNetMode else { return .inspecting }
             return usbNetMode == 1 ? .ready : .needsECMSwitch(usbNetMode)
         }
+        if normalizedIdentity == "2C7C:0121" {
+            // EC21/EG21: like the RM520N-GL, CellDock leaves its USBCFG alone.
+            // The QDC507 target would also change the product ID to 0125.
+            guard let usbNetMode else { return .inspecting }
+            return usbNetMode == 1 ? .ready : .needsECMSwitch(usbNetMode)
+        }
         guard normalizedIdentity == "2C7C:0125" else {
             return .unsupportedIdentity(normalizedIdentity)
         }
@@ -738,7 +744,7 @@ enum ModemInitialSetupState: Equatable {
     case inspecting
     case needsIdentityConversion
     case needsECM
-    /// An RM520N-GL in another network mode. Only usbnet has to change; the
+    /// An RM520N-GL or EC21/EG21 in another network mode. Only usbnet has to change; the
     /// associated value is the mode it is in now.
     case needsECMSwitch(Int)
     case ready

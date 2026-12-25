@@ -158,7 +158,10 @@ struct VoWiFiRuntimeStatus: Equatable, Sendable {
     }
 
     var localizedFailureReason: String {
-        lastReason ?? lastErrorClass ?? L10n.tr("VoWiFi 运行时启动失败。")
+        if lastErrorClass == "epdg_unpublished" {
+            return L10n.tr("运营商没有公布可用的 ePDG 地址，因此无法建立 VoWiFi。这不是本机网络故障。如果运营商提供了 ePDG 地址，请在下方填写后重新连接。")
+        }
+        return lastReason ?? lastErrorClass ?? L10n.tr("VoWiFi 运行时启动失败。")
     }
 
     private static func bool(_ value: String?) -> Bool {

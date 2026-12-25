@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 )
@@ -58,5 +59,29 @@ func TestRetryableDirectEPDGError(t *testing.T) {
 		isRetryableDirectEPDGError(errors.New("IMS registration failed: i/o timeout")) ||
 		isRetryableDirectEPDGError(errors.New("AKA authentication rejected")) {
 		t.Fatal("direct ePDG retry classification changed")
+	}
+}
+
+func TestPublicEPDGAddressesDropsLocalAddresses(t *testing.T) {
+	got := publicEPDGAddresses([]net.IPAddr{
+		{IP: net.ParseIP("127.0.0.1")},
+		{IP: net.ParseIP("203.0.113.7")},
+		{IP: net.ParseIP("0.0.0.0")},
+	})
+	if len(got) != 1 || got[0].IP.String() != "203.0.113.7" {
+		t.Fatalf("addresses=%v", got)
+	}
+	if got := publicEPDGAddresses([]net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}); len(got) != 0 {
+		t.Fatalf("loopback address kept: %v", got)
+	}
+}
+
+func TestClassifyEPDGResolveError(t *testing.T) {
+	missing := fmt.Errorf("lookup: %w", &net.DNSError{Err: "no such host", IsNotFound: true})
+	if got := classifyEPDGResolveError(missing); got != epdgUnpublishedClass {
+		t.Fatalf("missing name class=%q", got)
+	}
+	if got := classifyEPDGResolveError(&net.DNSError{Err: "i/o timeout", IsTimeout: true}); got != "routing" {
+		t.Fatalf("timeout class=%q", got)
 	}
 }

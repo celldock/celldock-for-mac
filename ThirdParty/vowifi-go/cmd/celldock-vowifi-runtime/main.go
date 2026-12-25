@@ -38,6 +38,7 @@ type config struct {
 	OuterLocalIP   string `json:"outer_local_ip"`
 	ProxyURL       string `json:"proxy_url,omitempty"`
 	StatusPath     string `json:"status_path"`
+	EPDGHost       string `json:"epdg_host,omitempty"`
 	TUNMTU         int    `json:"tun_mtu,omitempty"`
 }
 
@@ -132,6 +133,8 @@ func run(cfg config) error {
 		DeviceID: cfg.OuterInterface + "-imei-" + imei,
 		Profile:  profile,
 		Access:   access,
+		// Set by the user for carriers whose standard ePDG name is not public.
+		RuntimeEPDGOverride: cfg.EPDGHost,
 	})
 	if err != nil {
 		return store.fail("identity", fmt.Errorf("prepare carrier identity: %w", err))
@@ -160,7 +163,13 @@ func run(cfg config) error {
 	} else {
 		addresses, resolveErr := resolveOuterHost(ctx, prepared.EPDGAddr)
 		if resolveErr != nil {
-			return store.fail("routing", fmt.Errorf("resolve ePDG: %w", resolveErr))
+			return store.fail(classifyEPDGResolveError(resolveErr), fmt.Errorf("resolve ePDG: %w", resolveErr))
+		}
+		// Some carriers publish 127.0.0.1 for the standard name. Dialing it
+		// only yields a misleading "connection refused" from this Mac.
+		addresses = publicEPDGAddresses(addresses)
+		if len(addresses) == 0 {
+			return store.fail(epdgUnpublishedClass, errors.New("resolve ePDG: only local addresses are published"))
 		}
 		if err := outerRoutes.protectAddresses(ctx, addresses); err != nil {
 			return store.fail("routing", fmt.Errorf("protect ePDG route: %w", err))
@@ -423,6 +432,28 @@ func shouldProtectOuterIP(ip net.IP) bool {
 	return ip != nil && !ip.IsLoopback() && !ip.IsUnspecified()
 }
 
+// epdgUnpublishedClass tells CellDock that the carrier has no usable public
+// ePDG address, so that it can explain this instead of showing a socket error.
+const epdgUnpublishedClass = "epdg_unpublished"
+
+func publicEPDGAddresses(addresses []net.IPAddr) []net.IPAddr {
+	out := make([]net.IPAddr, 0, len(addresses))
+	for _, address := range addresses {
+		if shouldProtectOuterIP(address.IP) {
+			out = append(out, address)
+		}
+	}
+	return out
+}
+
+func classifyEPDGResolveError(err error) string {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		return epdgUnpublishedClass
+	}
+	return "routing"
+}
+
 func directEPDGCandidates(addresses []net.IPAddr, limit int) []string {
 	if limit <= 0 {
 		return nil
@@ -503,6 +534,7 @@ func resolveOuterHost(ctx context.Context, host string) ([]net.IPAddr, error) {
 	}
 
 	var failures []string
+	var notFound error
 	var addresses []net.IPAddr
 	seen := make(map[string]bool)
 	for _, attempt := range attempts {
@@ -523,10 +555,19 @@ func resolveOuterHost(ctx context.Context, host string) ([]net.IPAddr, error) {
 		if err == nil {
 			err = errors.New("no addresses returned")
 		}
+		// Public resolvers can be blocked, so one definite "no such name" is
+		// enough when nothing resolved the host.
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			notFound = err
+		}
 		failures = append(failures, attempt.name+": "+err.Error())
 	}
 	if len(addresses) > 0 {
 		return addresses, nil
+	}
+	if notFound != nil {
+		return nil, fmt.Errorf("lookup %s failed: %w", host, notFound)
 	}
 	return nil, fmt.Errorf("lookup %s failed (%s)", host, strings.Join(failures, "; "))
 }
@@ -570,6 +611,9 @@ func (c config) validate() error {
 	}
 	if c.OuterGateway != "" && net.ParseIP(c.OuterGateway) == nil {
 		return errors.New("outer gateway is invalid")
+	}
+	if strings.ContainsAny(c.EPDGHost, " \t\r\n/@") {
+		return errors.New("ePDG host is invalid")
 	}
 	if strings.TrimSpace(c.StatusPath) == "" || !filepath.IsAbs(c.StatusPath) {
 		return errors.New("absolute status path is required")

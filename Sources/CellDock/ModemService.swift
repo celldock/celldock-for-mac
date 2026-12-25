@@ -1205,8 +1205,8 @@ final class ModemService {
                 return
             }
             if celldock_modem_vendor_id(modem) == 0x2C7C,
-               celldock_modem_product_id(modem) == 0x0801 {
-                self.switchRM520NToECM(completion: completion)
+               [0x0801, 0x0121].contains(celldock_modem_product_id(modem)) {
+                self.switchUSBNetToECM(completion: completion)
                 return
             }
             guard celldock_modem_vendor_id(modem) == 0x2C7C,
@@ -1356,10 +1356,10 @@ final class ModemService {
     /// Puts an RM520N-GL into CDC-ECM, the one network mode macOS drives
     /// without a vendor driver. Runs on the modem queue. Only usbnet is
     /// written: this module's USBCFG is never touched.
-    private func switchRM520NToECM(completion: @escaping (ModemActionResult) -> Void) {
+    private func switchUSBNetToECM(completion: @escaping (ModemActionResult) -> Void) {
         guard connectedModemMatchesExpectedIdentity() else {
             DispatchQueue.main.async {
-                completion(.failure(L10n.tr("当前 AT 接口不是已锁定的 RM520N-GL 模块，未执行配置。")))
+                completion(.failure(L10n.tr("当前 AT 接口不是已锁定的模块，未执行配置。")))
             }
             return
         }
