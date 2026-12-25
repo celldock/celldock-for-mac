@@ -38,6 +38,8 @@ struct SIMManagementView: View {
     @State private var pendingSIMSlot: Int?
     @State private var pendingSMSServiceCenter: SMSServiceCenterAdvisor.Recommendation?
     @State private var isConfirmingClearMEStorage = false
+    /// The module the DJI identity is restored on, fixed when the alert opens.
+    @State private var restoringIdentityModule: CellularModuleSummary?
     @State private var showingAddESIM = false
     @State private var renamingProfile: ESIMProfile?
     @State private var deletingProfile: ESIMProfile?
@@ -205,6 +207,25 @@ struct SIMManagementView: View {
                 "将把 SIM 卡中的短信中心从 %@ 改为 %@。此设置保存在 SIM 卡上。",
                 recommendation.current,
                 recommendation.recommended
+            ))
+        }
+        .alert(
+            L10n.tr("恢复 DJI 原始 USB 身份？"),
+            isPresented: Binding(
+                get: { restoringIdentityModule != nil },
+                set: { if !$0 { restoringIdentityModule = nil } }
+            ),
+            presenting: restoringIdentityModule
+        ) { module in
+            Button("取消", role: .cancel) { restoringIdentityModule = nil }
+            Button(L10n.tr("恢复并重启模组"), role: .destructive) {
+                restoringIdentityModule = nil
+                appState.restoreDJIModuleIdentity(moduleID: module.id)
+            }
+        } message: { module in
+            Text(L10n.tr(
+                "%@ 将改回 2CA3:4006 并重启。之后 CellDock 不能用它打电话或上网，直到在初始化中重新转换。仅适用于原本是 DJI 的模组。",
+                module.localizedDisplayName
             ))
         }
         .alert(
@@ -593,6 +614,10 @@ struct SIMManagementView: View {
                 LazyVStack(spacing: 14) {
                     if selection == .overview {
                         overviewConnectionCard
+                        TrafficUsageCard(
+                            store: appState.trafficUsage,
+                            line: selectedModem.trafficUsageLine
+                        )
                         overviewCommunicationCard
                         overviewSIMCard
                         overviewDeviceInformationCard
@@ -776,6 +801,11 @@ struct SIMManagementView: View {
 
             Divider()
 
+            if selectedEUICC.applications.count > 1 {
+                euiccApplicationPicker
+                Divider()
+            }
+
             HStack(spacing: 12) {
                 Text("EID")
                     .font(.appCallout)
@@ -795,6 +825,40 @@ struct SIMManagementView: View {
             }
         }
         .adaptiveGlassCard()
+    }
+
+    /// Only for cards with several eUICCs, such as eSTK.me SE0 and SE1.
+    private var euiccApplicationPicker: some View {
+        HStack(spacing: 12) {
+            Text(L10n.tr("芯片"))
+                .font(.appCallout)
+            Spacer()
+            Picker(L10n.tr("芯片"), selection: Binding(
+                get: { selectedEUICC.isdrAidSource ?? "" },
+                set: { source in
+                    if let application = selectedEUICC.applications.first(where: { $0.source == source }) {
+                        appState.selectEUICCApplication(application, moduleID: selectedModuleID)
+                    }
+                }
+            )) {
+                ForEach(selectedEUICC.applications) { application in
+                    Text(verbatim: "\(application.source) · " + maskedIdentifier(
+                        application.eid, prefixCount: 0, suffixCount: 4
+                    ))
+                    .tag(application.source)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .disabled(selectedEUICC.isBusy || appState.moduleHasCall(selectedModuleID))
+            .accessibilityIdentifier("SIMManagementEUICCPicker")
+        }
+    }
+
+    private var canRestoreDJIIdentity: Bool {
+        selectedModem.isConnected &&
+            selectedModem.hardwareFamily == .baiwangInjectedVoice &&
+            selectedModem.usbConfiguration?.isCellDockTarget == true
     }
 
     private var esimProfilesCard: some View {
@@ -2064,6 +2128,23 @@ struct SIMManagementView: View {
             Divider()
             informationRow(title: "USB 标识", value: selectedModem.usbIdentity ?? L10n.tr("尚未读取"))
             Divider()
+            if canRestoreDJIIdentity {
+                HStack {
+                    Spacer()
+                    Button(L10n.tr("恢复 DJI 原始身份…")) {
+                        restoringIdentityModule = selectedModule
+                    }
+                    .adaptiveGlassButton()
+                    .controlSize(.small)
+                    .disabled(
+                        appState.isConvertingModuleIdentity || selectedEUICC.isBusy ||
+                            appState.moduleHasCall(selectedModuleID)
+                    )
+                    .accessibilityIdentifier("SIMManagementRestoreDJIIdentity")
+                }
+                .padding(.bottom, 10)
+                Divider()
+            }
             informationRow(title: "USB 厂商", value: selectedModem.usbVendorName ?? L10n.tr("尚未读取"))
             Divider()
             informationRow(title: "USB 产品", value: selectedModem.usbProductName ?? L10n.tr("尚未读取"))

@@ -274,6 +274,19 @@ struct ModemUSBConfiguration: Equatable {
         audioEnabled: true
     )
 
+    /// The configuration a DJI module ships with.
+    static let djiOriginal = ModemUSBConfiguration(
+        vendorID: 0x2CA3,
+        productID: 0x4006,
+        diagnosticEnabled: true,
+        nmeaEnabled: true,
+        atPortEnabled: true,
+        modemEnabled: true,
+        networkEnabled: true,
+        adbEnabled: false,
+        audioEnabled: false
+    )
+
     var isSafeDJISource: Bool {
         vendorID == 0x2CA3 && productID == 0x4006 &&
             diagnosticEnabled && nmeaEnabled && atPortEnabled && modemEnabled && networkEnabled &&

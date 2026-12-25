@@ -44,11 +44,21 @@ struct ESIMProfile: Codable, Equatable, Identifiable {
     }
 }
 
+/// One of the independent eUICCs on a card. Cards such as eSTK.me carry two,
+/// each with its own EID and profiles.
+struct EUICCApplication: Codable, Equatable, Identifiable {
+    let source: String
+    let eid: String
+
+    var id: String { source }
+}
+
 struct EUICCSnapshot: Equatable {
     var cardKind: SubscriberCardKind = .unknown
     var eid: String?
     var isdrAidSource: String?
     var profiles: [ESIMProfile] = []
+    var applications: [EUICCApplication] = []
     var operation: ESIMOperation = .idle
     var lastError: String?
 

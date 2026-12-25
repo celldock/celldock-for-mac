@@ -22,6 +22,7 @@ final class AppState: ObservableObject {
     lazy var socksProxyController = SOCKSProxyController(appState: self)
     lazy var voWiFiController = VoWiFiController(appState: self)
     lazy var moduleThroughputMonitor = ModuleThroughputMonitor(appState: self)
+    lazy var trafficUsage = TrafficUsageStore(appState: self)
     @Published private(set) var modem = ModemSnapshot()
     @Published private(set) var euicc = EUICCSnapshot.empty
     @Published private(set) var network = CellularNetworkStatus()
@@ -658,6 +659,7 @@ final class AppState: ObservableObject {
         localCallAPIController.start()
         socksProxyController.start()
         voWiFiController.start()
+        trafficUsage.start()
         modemInventoryService.onDevices = { [weak self] devices in
             guard let self, !AppTerminationCoordinator.shared.isTerminationPending else { return }
             self.discoveredModemDevices = devices
@@ -686,6 +688,7 @@ final class AppState: ObservableObject {
             self?.alertSounds.stopAll()
             self?.socksProxyController.stop()
             self?.voWiFiController.stop()
+            self?.trafficUsage.stop()
         }
         AppTerminationCoordinator.shared.cleanup = { [weak self] attempt, completion in
             guard let self else {
@@ -1476,6 +1479,13 @@ final class AppState: ObservableObject {
               let service = euiccServiceForModule(id) else { return }
         dismissTransientMessage()
         service.refresh()
+    }
+
+    func selectEUICCApplication(_ application: EUICCApplication, moduleID: CellularModuleID? = nil) {
+        let id = communicationModuleID(requested: moduleID)
+        guard !euiccSnapshot(for: id).isBusy, !moduleHasCall(id),
+              let service = euiccServiceForModule(id) else { return }
+        service.select(application: application)
     }
 
     func enableESIMProfile(_ profile: ESIMProfile, moduleID: CellularModuleID? = nil) {
@@ -2534,6 +2544,24 @@ final class AppState: ObservableObject {
         isConvertingModuleIdentity = true
         dismissTransientMessage()
         modemService.convertDJIModuleIdentity { [weak self] result in
+            guard let self else { return }
+            self.isConvertingModuleIdentity = false
+            self.show(result)
+        }
+    }
+
+    /// Gives a converted DJI module its original USB identity back.
+    func restoreDJIModuleIdentity(moduleID requestedModuleID: CellularModuleID? = nil) {
+        guard !isConvertingModuleIdentity else { return }
+        let moduleID = requestedModuleID ?? currentCommunicationModuleID
+        guard !euiccSnapshot(for: moduleID).isBusy,
+              let service = modemService(for: moduleID) else {
+            presentTransientMessage(L10n.tr("所选模组尚未就绪。"), isError: true)
+            return
+        }
+        isConvertingModuleIdentity = true
+        dismissTransientMessage()
+        service.restoreDJIModuleIdentity { [weak self] result in
             guard let self else { return }
             self.isConvertingModuleIdentity = false
             self.show(result)

@@ -213,6 +213,10 @@ final class EUICCService {
 
     private unowned let modemService: ModemService
     private var currentSnapshot = EUICCSnapshot.empty
+    /// EID of the chip the person chose on a card with more than one. Enabling
+    /// a profile makes the SIM re-register, which runs the detection again;
+    /// this brings that detection back to the same chip.
+    private var preferredEID: String?
 
     init(modemService: ModemService) {
         self.modemService = modemService
@@ -224,7 +228,26 @@ final class EUICCService {
     }
 
     func detect() {
+        let preferredEID = self.preferredEID
         perform(operation: .detecting, classifyDetectionFailure: true) { session, _ in
+            var snapshot = try Self.readSnapshot(session)
+            let applications = Self.readApplications(session)
+            if let preferredEID, preferredEID != snapshot.eid,
+               let preferred = applications.first(where: { $0.eid == preferredEID }) {
+                try Self.select(preferred.source, in: session)
+                snapshot = try Self.readSnapshot(session)
+            }
+            snapshot.applications = applications
+            return snapshot
+        }
+    }
+
+    /// Shows and manages another eUICC on the same card.
+    func select(application: EUICCApplication) {
+        guard currentSnapshot.applications.contains(application),
+              application.source != currentSnapshot.isdrAidSource else { return }
+        preferredEID = application.eid
+        perform(operation: .refreshing, application: application.source) { session, _ in
             try Self.readSnapshot(session)
         }
     }
@@ -300,6 +323,7 @@ final class EUICCService {
         operation: ESIMOperation,
         classifyDetectionFailure: Bool = false,
         reloadsSIM: Bool = false,
+        application: String? = nil,
         work: @escaping (OpaquePointer, EUICCTransportContext) throws -> EUICCSnapshot
     ) {
         var pending = operation == .detecting ? EUICCSnapshot.empty : currentSnapshot
@@ -310,6 +334,11 @@ final class EUICCService {
         onSnapshot?(pending)
 
         let modemService = self.modemService
+        // A write must reach the chip whose profiles are on screen, also when
+        // it was found automatically.
+        let applications = currentSnapshot.applications
+        let requiredApplication = application ??
+            (applications.count > 1 ? currentSnapshot.isdrAidSource : nil)
         modemService.performExclusiveEUICCWork({
             let transport = EUICCTransportContext(modemService: modemService)
             let retainedTransport = Unmanaged.passRetained(transport)
@@ -324,6 +353,9 @@ final class EUICCService {
                     throw EUICCServiceError.unavailable(L10n.tr("无法创建 eUICC 会话。"))
                 }
                 defer { celldock_euicc_destroy(session) }
+                if let requiredApplication {
+                    try Self.select(requiredApplication, in: session)
+                }
                 return try work(session, transport)
             }()
             // Reload only after the session has closed its logical channel.
@@ -336,6 +368,7 @@ final class EUICCService {
                 snapshot.cardKind = .eUICC
                 snapshot.operation = .idle
                 snapshot.lastError = nil
+                if operation != .detecting { snapshot.applications = applications }
                 self.currentSnapshot = snapshot
                 euiccLogger.info(
                     "eUICC operation completed operation=\(Self.logName(for: operation), privacy: .public) isdr_source=\(snapshot.isdrAidSource ?? "unknown", privacy: .public)"
@@ -358,6 +391,26 @@ final class EUICCService {
                 self.onSnapshot?(snapshot)
             }
         }
+    }
+
+    private static func select(_ source: String, in session: OpaquePointer) throws {
+        try check(
+            source.withCString { celldock_euicc_select_application(session, $0) },
+            session: session
+        )
+    }
+
+    /// Only cards with several eUICCs need this list, so a failure to read it
+    /// leaves the card usable with the chip that was found.
+    private static func readApplications(_ session: OpaquePointer) -> [EUICCApplication] {
+        var jsonPointer: UnsafeMutablePointer<CChar>?
+        guard celldock_euicc_list_applications(session, &jsonPointer) == CELLDOCK_EUICC_OK,
+              let jsonPointer else { return [] }
+        defer { celldock_euicc_free(jsonPointer) }
+        return (try? JSONDecoder().decode(
+            [EUICCApplication].self,
+            from: Data(String(cString: jsonPointer).utf8)
+        )) ?? []
     }
 
     private static func readSnapshot(_ session: OpaquePointer) throws -> EUICCSnapshot {

@@ -2904,6 +2904,87 @@ do {
             .initialSetupState == .inspecting,
         "an EC21/EG21 was not accepted, or was offered more than the ECM switch"
     )
+    // Traffic usage
+    do {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        func date(_ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))!
+        }
+        func counters(_ received: UInt32, _ sent: UInt32) -> NetworkInterfaceByteCounters {
+            NetworkInterfaceByteCounters(received: received, sent: sent, uptime: 0)
+        }
+        try expect(
+            TrafficCounterDelta.amount(previous: counters(100, 50), current: counters(350, 60)) ==
+                TrafficAmount(received: 250, sent: 10),
+            "traffic between two samples is wrong"
+        )
+        try expect(
+            TrafficCounterDelta.amount(previous: counters(.max - 9, 50), current: counters(20, 60)) ==
+                TrafficAmount(received: 30, sent: 10),
+            "a wrapped 32-bit counter was not continued"
+        )
+        try expect(
+            TrafficCounterDelta.amount(previous: counters(90_000, 50), current: counters(700, 80)) ==
+                TrafficAmount(received: 700, sent: 80),
+            "a replugged module was not counted from zero"
+        )
+        let cycle = { (now: Date, day: Int) in
+            TrafficBillingCycle.interval(containing: now, billingDay: day, calendar: calendar)
+        }
+        try expect(cycle(date(4, 10), 15) == DateInterval(start: date(3, 15), end: date(4, 15)), "cycle before the billing day")
+        try expect(cycle(date(4, 15), 15) == DateInterval(start: date(4, 15), end: date(5, 15)), "cycle on the billing day")
+        try expect(cycle(date(4, 30, 12), 31) == DateInterval(start: date(4, 30), end: date(5, 31)), "cycle on day 31 in a short month")
+        try expect(cycle(date(3, 1), 31) == DateInterval(start: date(2, 28), end: date(3, 31)), "cycle on day 31 after February")
+
+        let line = TrafficUsageLine(moduleIMEI: "111", iccid: "8986000000000000001")
+        let otherSIM = TrafficUsageLine(moduleIMEI: "111", iccid: "8986000000000000002")
+        let now = date(12, 25, 16, 30)
+        var ledger = TrafficUsageLedger()
+        let one = TrafficAmount(received: 1, sent: 1)
+        for moment in [date(3, 3, 1), date(3, 3, 9), date(12, 1, 8), date(12, 20, 8), date(12, 24, 15), date(12, 24, 20), date(12, 25, 16, 1), date(12, 25, 16, 20)] {
+            ledger.record(one, for: line, at: moment, calendar: calendar)
+        }
+        ledger.record(TrafficAmount(received: 500), for: otherSIM, at: now, calendar: calendar)
+        ledger.record(TrafficAmount(), for: line, at: date(12, 25, 3), calendar: calendar)
+        try expect(ledger.entries.count == 8, "samples within one hour were not merged, or an empty one was kept")
+        func total(_ window: TrafficUsageWindow) -> UInt64 {
+            ledger.total(for: line, window: window, now: now, billingDay: 20, calendar: calendar).total
+        }
+        let expected: [TrafficUsageWindow: UInt64] = [
+            .today: 4, .last24Hours: 6, .last7Days: 10, .last30Days: 12, .billingCycle: 10, .all: 16,
+        ]
+        for window in TrafficUsageWindow.allCases {
+            try expect(total(window) == expected[window], "traffic window \(window) returned \(total(window))")
+        }
+        ledger.compact(now: now, calendar: calendar)
+        try expect(ledger.entries.count == 7, "old hours were not folded into a day")
+        for window in TrafficUsageWindow.allCases {
+            try expect(total(window) == expected[window], "compaction changed the window \(window)")
+        }
+        let decoded = try JSONDecoder().decode(TrafficUsageLedger.self, from: JSONEncoder().encode(ledger))
+        try expect(decoded == ledger, "the traffic ledger did not survive a save")
+        try expect(
+            TrafficUsageLedger.csv(
+                ledger.entries(for: line, window: .today, now: now, billingDay: 1, calendar: calendar),
+                timeZone: calendar.timeZone
+            ) == "period_start,module_imei,iccid,received_bytes,sent_bytes,total_bytes\r\n" +
+                "2026-12-25T16:00:00+08:00,111,8986000000000000001,2,2,4\r\n",
+            "the traffic CSV is wrong"
+        )
+        try expect(
+            TrafficPlan(billingDay: 1, allowanceGB: 2).usedFraction(TrafficAmount(received: 1_000_000_000)) == 0.5 &&
+                TrafficPlan().usedFraction(one) == nil,
+            "the share of the allowance is wrong"
+        )
+    }
+
+    try expect(
+        ModemUSBConfiguration.djiOriginal.isSafeDJISource &&
+            ModemUSBConfiguration.djiOriginal.usbcfgWriteCommand ==
+            "AT+QCFG=\"USBCFG\",0x2CA3,0x4006,1,1,1,1,1,0,0",
+        "the restored DJI identity could not be converted again"
+    )
     for (value, expected) in [
         (" ePDG.example.COM ", "epdg.example.com"), ("203.0.113.7", "203.0.113.7"),
         ("2001:db8::7", "2001:db8::7"),

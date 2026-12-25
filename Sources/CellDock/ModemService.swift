@@ -1561,6 +1561,60 @@ final class ModemService {
         }
     }
 
+    /// The reverse of `convertDJIModuleIdentity`. It writes only over the exact
+    /// configuration CellDock itself wrote, and leaves usbnet alone.
+    func restoreDJIModuleIdentity(completion: @escaping (ModemActionResult) -> Void) {
+        queue.async { [weak self] in
+            func finish(_ result: ModemActionResult) {
+                DispatchQueue.main.async { completion(result) }
+            }
+            guard let self, self.isOpen, let modem = self.modem else {
+                return finish(.failure(L10n.tr("模块未连接")))
+            }
+            guard celldock_modem_vendor_id(modem) == 0x2C7C,
+                  celldock_modem_product_id(modem) == 0x0125,
+                  self.snapshot.hardwareFamily == .baiwangInjectedVoice,
+                  self.connectedModemMatchesExpectedIdentity() else {
+                return finish(.failure(L10n.tr("当前模组不是由 CellDock 转换的 DJI 模组，未执行恢复。")))
+            }
+            guard !self.callSnapshot.hasCall,
+                  !self.hasPendingMediaCleanup,
+                  !self.callActionInFlight else {
+                return finish(.failure(L10n.tr("通话或语音清理期间不能转换模块身份。")))
+            }
+            guard case .empty = self.queryCallPresence() else {
+                return finish(.failure(L10n.tr("无法确认模块中没有语音通话，未执行转换。")))
+            }
+            let query = self.command("AT+QCFG=\"USBCFG\"", timeout: 5_000)
+            guard query.isSuccess,
+                  ATResponseParser.parseUSBConfiguration(query.output)?.isCellDockTarget == true else {
+                return finish(.failure(L10n.tr("当前模组不是由 CellDock 转换的 DJI 模组，未执行恢复。")))
+            }
+            let write = self.command(
+                ModemUSBConfiguration.djiOriginal.usbcfgWriteCommand,
+                timeout: 8_000
+            )
+            if write.isTransportAmbiguous {
+                self.beginExpectedModuleRestart()
+                return finish(.failure(
+                    L10n.tr("USBCFG 写入响应不明确，CellDock 未自动重试；正在等待 USB 重新枚举并回读实际状态。")
+                ))
+            }
+            guard write.isSuccess else {
+                return finish(.failure(write.error ?? L10n.tr("模块拒绝转换 USB 身份。")))
+            }
+            let readBack = self.command("AT+QCFG=\"USBCFG\"", timeout: 5_000)
+            guard readBack.isSuccess,
+                  ATResponseParser.parseUSBConfiguration(readBack.output) == .djiOriginal else {
+                return finish(.failure(L10n.tr("USB 身份写入后的精确回读校验失败，未重启模块。")))
+            }
+            self.snapshot.usbConfiguration = .djiOriginal
+            _ = self.command("AT+CFUN=1,1", timeout: 1_000)
+            self.beginExpectedModuleRestart()
+            finish(.success(L10n.tr("已恢复为 DJI 原始 USB 身份 2CA3:4006，模块正在重新枚举。")))
+        }
+    }
+
     func setIncomingCallsEnabled(
         _ enabled: Bool,
         completion: @escaping (ModemActionResult) -> Void

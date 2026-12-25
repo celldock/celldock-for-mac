@@ -77,6 +77,7 @@ swiftc \
   "$ROOT/Sources/CellDock/NetworkHelperInstallPolicy.swift" \
   "$ROOT/Sources/CellDock/CellularModuleModels.swift" \
   "$ROOT/Sources/CellDock/NetworkThroughput.swift" \
+  "$ROOT/Sources/CellDock/TrafficUsageLedger.swift" \
   "$ROOT/Sources/CellDock/DeletedMessageRegistry.swift" \
   "$ROOT/Sources/CellDock/EUICCModels.swift" \
   "$ROOT/Sources/CellDock/EUICCServerTrust.swift" \

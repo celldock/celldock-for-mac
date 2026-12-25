@@ -23,6 +23,8 @@ typedef struct {
     int profile_requests;
     int close_requests;
     int active_is_xesim;
+    int distinct_eids;
+    int active_is_linksfield;
     int apdus_on_channel;
     int open_command_count;
     char open_commands[MAX_RECORDED_OPEN_COMMANDS][MAX_RECORDED_OPEN_COMMAND_LENGTH];
@@ -68,6 +70,7 @@ static int fake_at_command(
         modem->standard_attempts++;
         if (modem->standard_aid_opens) {
             modem->active_is_xesim = 0;
+            modem->active_is_linksfield = 0;
             modem->apdus_on_channel = 0;
             return write_response(output, output_capacity, "+CCHO: 1\r\nOK");
         }
@@ -79,6 +82,7 @@ static int fake_at_command(
         modem->xesim_attempts++;
         if (modem->xesim_aid_opens) {
             modem->active_is_xesim = 1;
+            modem->active_is_linksfield = 0;
             modem->apdus_on_channel = 0;
             return write_response(output, output_capacity, "+CCHO: 1\r\nOK");
         }
@@ -90,6 +94,7 @@ static int fake_at_command(
         modem->linksfield_attempts++;
         if (modem->linksfield_aid_opens) {
             modem->active_is_xesim = 1;
+            modem->active_is_linksfield = 1;
             modem->apdus_on_channel = 0;
             return write_response(output, output_capacity, "+CCHO: 1\r\nOK");
         }
@@ -114,7 +119,9 @@ static int fake_at_command(
             return write_response(
                 output,
                 output_capacity,
-                "+CGLA: 46,\"BF3E125A10890490320000000000000000000000019000\"\r\nOK"
+                modem->distinct_eids && modem->active_is_linksfield
+                    ? "+CGLA: 46,\"BF3E125A10890490320000000000000000000000029000\"\r\nOK"
+                    : "+CGLA: 46,\"BF3E125A10890490320000000000000000000000019000\"\r\nOK"
             );
         }
         modem->profile_requests++;
@@ -258,7 +265,53 @@ static void expect_candidate_list_is_unique(void) {
     celldock_euicc_destroy(session);
 }
 
+static int count_occurrences(const char *text, const char *needle) {
+    int count = 0;
+    for (const char *match = strstr(text, needle); match; match = strstr(match + 1, needle)) count++;
+    return count;
+}
+
+static void expect_two_chips_to_be_listed_and_selectable(int distinct_eids) {
+    FakeModem modem = {
+        .xesim_aid_opens = 1, .linksfield_aid_opens = 1, .distinct_eids = distinct_eids
+    };
+    CellDockEUICCCallbacks callbacks = {
+        .context = &modem, .at_command = fake_at_command, .http_request = NULL
+    };
+    CellDockEUICCSession *session = celldock_euicc_create(callbacks);
+    assert(session != NULL);
+
+    char *json = NULL;
+    assert(celldock_euicc_list_applications(session, &json) == CELLDOCK_EUICC_OK);
+    assert(json != NULL);
+    /* Two AIDs that lead to one eUICC are one entry. */
+    assert(count_occurrences(json, "\"eid\"") == (distinct_eids ? 2 : 1));
+    assert(strstr(json, "\"source\":\"XeSIM\"") != NULL);
+    assert((strstr(json, "\"source\":\"LinksField\"") != NULL) == distinct_eids);
+    assert(modem.close_requests == 2);
+    celldock_euicc_free(json);
+
+    modem.open_command_count = 0;
+    json = NULL;
+    assert(celldock_euicc_select_application(session, "LinksField") == CELLDOCK_EUICC_OK);
+    assert(celldock_euicc_read_snapshot(session, &json) == CELLDOCK_EUICC_OK);
+    assert(strstr(json, "\"isdrAidSource\":\"LinksField\"") != NULL);
+    assert(modem.open_command_count == 1);
+    celldock_euicc_free(json);
+
+    /* A selected chip that disappears must not fall back to the other one. */
+    modem.linksfield_aid_opens = 0;
+    json = NULL;
+    assert(celldock_euicc_read_snapshot(session, &json) != CELLDOCK_EUICC_OK);
+    assert(json == NULL);
+    assert(celldock_euicc_select_application(session, "missing") == CELLDOCK_EUICC_INVALID_ARGUMENT);
+    celldock_euicc_destroy(session);
+}
+
 int main(void) {
+    expect_two_chips_to_be_listed_and_selectable(1);
+    expect_two_chips_to_be_listed_and_selectable(0);
+
     /* The actual card: standard ISD-R is rejected, XeSIM AID returns an EID. */
     expect_xesim_fallback(0);
 

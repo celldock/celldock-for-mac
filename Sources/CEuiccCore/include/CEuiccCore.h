@@ -46,6 +46,12 @@ enum {
 CellDockEUICCSession *celldock_euicc_create(CellDockEUICCCallbacks callbacks);
 void celldock_euicc_destroy(CellDockEUICCSession *session);
 
+/* Restricts the session to one ISD-R application, named by isdrAidSource. */
+int celldock_euicc_select_application(CellDockEUICCSession *session, const char *source_name);
+
+/* Returns a UTF-8 JSON array of {source, eid}, one entry per distinct eUICC. */
+int celldock_euicc_list_applications(CellDockEUICCSession *session, char **json_output);
+
 /* Returns a UTF-8 JSON object containing eid and profiles. */
 int celldock_euicc_read_snapshot(CellDockEUICCSession *session, char **json_output);
 

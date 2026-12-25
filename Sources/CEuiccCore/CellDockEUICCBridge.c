@@ -95,6 +95,8 @@ struct CellDockEUICCSession {
     uint8_t selected_aid[CELLDOCK_MAX_ISDR_AID_LENGTH];
     uint8_t selected_aid_length;
     const char *selected_aid_source_name;
+    /* When set, only this candidate may be opened. */
+    const CellDockISDRAID *required_aid;
     char last_error[256];
 };
 
@@ -418,6 +420,7 @@ static int begin_context(
 
     for (size_t index = 0; index < sizeof(supported_isdr_aids) / sizeof(supported_isdr_aids[0]); index++) {
         const CellDockISDRAID *candidate = &supported_isdr_aids[index];
+        if (session->required_aid && session->required_aid != candidate) continue;
         if (open_verified_context_for_aid(
                 session,
                 ctx,
@@ -458,6 +461,83 @@ CellDockEUICCSession *celldock_euicc_create(CellDockEUICCCallbacks callbacks) {
 
 void celldock_euicc_destroy(CellDockEUICCSession *session) {
     free(session);
+}
+
+int celldock_euicc_select_application(CellDockEUICCSession *session, const char *source_name) {
+    if (!session || !source_name) return CELLDOCK_EUICC_INVALID_ARGUMENT;
+    for (size_t index = 0; index < sizeof(supported_isdr_aids) / sizeof(supported_isdr_aids[0]); index++) {
+        if (strcmp(supported_isdr_aids[index].source_name, source_name) != 0) continue;
+        session->required_aid = &supported_isdr_aids[index];
+        session->selected_aid_length = 0;
+        session->selected_aid_source_name = NULL;
+        return CELLDOCK_EUICC_OK;
+    }
+    set_error(session, "Unknown eUICC application");
+    return CELLDOCK_EUICC_INVALID_ARGUMENT;
+}
+
+/*
+ * A removable card can carry two independent eUICCs, each with its own EID and
+ * profiles behind its own ISD-R AID (eSTK.me SE0 and SE1). Several AIDs can
+ * also lead to the same eUICC, so entries are unique by EID. Leaves the
+ * session's own selection untouched.
+ */
+int celldock_euicc_list_applications(CellDockEUICCSession *session, char **json_output) {
+    if (!session || !json_output) return CELLDOCK_EUICC_INVALID_ARGUMENT;
+    *json_output = NULL;
+    cJSON *array = cJSON_CreateArray();
+    if (!array) return CELLDOCK_EUICC_OUT_OF_MEMORY;
+
+    uint8_t saved_aid[CELLDOCK_MAX_ISDR_AID_LENGTH];
+    const uint8_t saved_length = session->selected_aid_length;
+    const char *saved_source_name = session->selected_aid_source_name;
+    memcpy(saved_aid, session->selected_aid, sizeof(saved_aid));
+
+    int result = CELLDOCK_EUICC_OK;
+    for (size_t index = 0; index < sizeof(supported_isdr_aids) / sizeof(supported_isdr_aids[0]); index++) {
+        const CellDockISDRAID *candidate = &supported_isdr_aids[index];
+        struct euicc_ctx ctx;
+        char *eid = NULL;
+        int opened = 0;
+        if (!open_verified_context_for_aid(
+                session, &ctx, candidate->source_name, candidate->bytes,
+                candidate->length, &eid, &opened)) {
+            if (session->logical_channel_commands_available < 0) break;
+            continue;
+        }
+        euicc_fini(&ctx);
+
+        int known = 0;
+        const cJSON *existing = NULL;
+        cJSON_ArrayForEach(existing, array) {
+            const cJSON *value = cJSON_GetObjectItem(existing, "eid");
+            if (cJSON_IsString(value) && strcmp(value->valuestring, eid) == 0) known = 1;
+        }
+        if (!known) {
+            cJSON *object = cJSON_CreateObject();
+            if (!object ||
+                !cJSON_AddStringToObject(object, "source", candidate->source_name) ||
+                !cJSON_AddStringToObject(object, "eid", eid)) {
+                cJSON_Delete(object);
+                free(eid);
+                result = CELLDOCK_EUICC_OUT_OF_MEMORY;
+                break;
+            }
+            cJSON_AddItemToArray(array, object);
+        }
+        free(eid);
+    }
+
+    memcpy(session->selected_aid, saved_aid, sizeof(saved_aid));
+    session->selected_aid_length = saved_length;
+    session->selected_aid_source_name = saved_source_name;
+    session->last_error[0] = '\0';
+    if (result == CELLDOCK_EUICC_OK) {
+        *json_output = cJSON_PrintUnformatted(array);
+        if (!*json_output) result = CELLDOCK_EUICC_OUT_OF_MEMORY;
+    }
+    cJSON_Delete(array);
+    return result;
 }
 
 static cJSON *profile_json(const struct es10c_profile_info_list *profile) {

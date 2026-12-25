@@ -113,7 +113,8 @@ software required.
   restart are clearly flagged.
 - Auto-detects physical SIM and eUICC.
 - On supported eUICCs, view the EID and profiles; download, enable, disable, rename, or
-  delete eSIM profiles.
+  delete eSIM profiles. On cards with two eUICCs, choose which one to manage.
+- Track data usage per module and SIM, with a billing day, a plan allowance, and CSV export.
 - Reads the macOS Contacts database to match names on SMS and calls.
 - Create, edit, delete contacts and manage contact groups in CellDock.
 
@@ -150,6 +151,9 @@ author's open-source work.
 - The availability of cellular data, SMS, calls, and eSIM features depends on module
   firmware, SIM card, carrier, and local network conditions. The author does not guarantee
   their availability or performance in every environment.
+- VoWiFi needs a carrier that publishes its ePDG and a SIM with the service enabled. Some
+  carriers, including those in mainland China, do not publish one in public DNS. You can
+  enter an address your carrier gave you on the VoWiFi page.
 - Sharing a cellular connection to LAN devices through the SOCKS5 proxy exposes that egress
   to other devices on the same network. Assess the security risks yourself and configure
   authentication properly.
