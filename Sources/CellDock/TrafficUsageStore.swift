@@ -29,9 +29,7 @@ final class TrafficUsageStore: ObservableObject {
     private unowned let appState: AppState
     private let fileURL: URL
     private let defaults: UserDefaults
-    /// Keyed by IMEI and kept while a module is away, so that what it moved
-    /// right after coming back is not lost.
-    private var baselines: [String: (bsdName: String, counters: NetworkInterfaceByteCounters)] = [:]
+    private var counterTracker = TrafficCounterTracker()
     private var timer: Timer?
     private var lastSave = Date()
     private var needsSave = false
@@ -97,14 +95,11 @@ final class TrafficUsageStore: ObservableObject {
                   module.network.isHardwarePresent,
                   let bsdName = module.network.bsdName, !bsdName.isEmpty,
                   let counters = NetworkInterfaceCounterReader.read(interfaceName: bsdName) else { continue }
-            if let baseline = baselines[line.moduleIMEI], baseline.bsdName == bsdName {
-                let amount = TrafficCounterDelta.amount(previous: baseline.counters, current: counters)
-                if amount.total > 0 {
-                    updated.record(amount, for: line, at: now, calendar: .current)
-                    sessionAmounts[line, default: TrafficAmount()] += amount
-                }
+            let amount = counterTracker.sample(line: line, bsdName: bsdName, counters: counters)
+            if amount.total > 0 {
+                updated.record(amount, for: line, at: now, calendar: .current)
+                sessionAmounts[line, default: TrafficAmount()] += amount
             }
-            baselines[line.moduleIMEI] = (bsdName, counters)
         }
         if updated != ledger {
             ledger = updated
