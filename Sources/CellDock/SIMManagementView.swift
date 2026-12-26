@@ -50,196 +50,220 @@ struct SIMManagementView: View {
     @FocusState private var listFocused: Bool
 
     var body: some View {
+        applyAlerts(to: applySheets(to: applyLifecycle(to: splitContent)))
+    }
+
+    private var splitContent: some View {
         ResizableCommunicationSplit(sidebarWidth: $sidebarWidth) {
             sidebar
         } detail: {
             detail
         }
-        .onAppear {
-            if !applyRequestedModuleSelection() {
-                reconcileModuleSelection()
+    }
+
+    private func applyLifecycle<Content: View>(to content: Content) -> some View {
+        content
+            .onAppear {
+                if !applyRequestedModuleSelection() {
+                    reconcileModuleSelection()
+                }
+                appState.refresh()
+                handleFocusFirstItemRequest()
             }
-            appState.refresh()
-            handleFocusFirstItemRequest()
-        }
-        .onChange(of: moduleRequestSerial) { _, _ in
-            _ = applyRequestedModuleSelection()
-        }
-        .onChange(of: focusFirstItemRequest) { _, requested in
-            if requested { handleFocusFirstItemRequest() }
-        }
-        .onChange(of: appState.cellularModules.map(\.id)) { _, _ in
-            if !applyRequestedModuleSelection() {
-                reconcileModuleSelection()
+            .onChange(of: moduleRequestSerial) { _, _ in
+                _ = applyRequestedModuleSelection()
             }
-        }
-        .onChange(of: selectedEUICC.cardKind) { _, cardKind in
-            if cardKind != .eUICC, selection == .esim { selection = .sim }
-        }
-        .onChange(of: selection) { _, pane in
-            if pane == .sim {
-                appState.refreshMEStorage(for: selectedModule?.id ?? selectedModuleID)
+            .onChange(of: focusFirstItemRequest) { _, requested in
+                if requested { handleFocusFirstItemRequest() }
             }
-        }
-        .onChange(of: selectedModuleID) { _, _ in
-            if selection == .sim {
-                appState.refreshMEStorage(for: selectedModule?.id ?? selectedModuleID)
+            .onChange(of: appState.cellularModules.map(\.id)) { _, _ in
+                if !applyRequestedModuleSelection() {
+                    reconcileModuleSelection()
+                }
             }
-        }
-        .task(id: selectedModuleID) {
-            previousOverviewCounters = nil
-            overviewThroughput = .zero
-            while !Task.isCancelled {
-                refreshOverviewThroughput()
-                try? await Task.sleep(for: .seconds(1))
+            .onChange(of: selectedEUICC.cardKind) { _, cardKind in
+                if cardKind != .eUICC, selection == .esim { selection = .sim }
             }
-        }
-        .sheet(isPresented: $showingAddESIM) {
-            AddESIMProfileSheet { activationCode, confirmationCode in
-                appState.downloadESIMProfile(
-                    activationCode: activationCode,
-                    confirmationCode: confirmationCode,
-                    moduleID: selectedModuleID
+            .onChange(of: selection) { _, pane in
+                if pane == .sim {
+                    appState.refreshMEStorage(for: selectedModule?.id ?? selectedModuleID)
+                }
+            }
+            .onChange(of: selectedModuleID) { _, _ in
+                if selection == .sim {
+                    appState.refreshMEStorage(for: selectedModule?.id ?? selectedModuleID)
+                }
+            }
+            .task(id: selectedModuleID) {
+                previousOverviewCounters = nil
+                overviewThroughput = .zero
+                while !Task.isCancelled {
+                    refreshOverviewThroughput()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+    }
+
+    private func applySheets<Content: View>(to content: Content) -> some View {
+        content
+            .sheet(isPresented: $showingAddESIM) {
+                AddESIMProfileSheet { activationCode, confirmationCode in
+                    appState.downloadESIMProfile(
+                        activationCode: activationCode,
+                        confirmationCode: confirmationCode,
+                        moduleID: selectedModuleID
+                    )
+                }
+            }
+            .sheet(item: $renamingProfile) { profile in
+                RenameESIMProfileSheet(profile: profile) { nickname in
+                    appState.renameESIMProfile(
+                        profile,
+                        nickname: nickname,
+                        moduleID: selectedModuleID
+                    )
+                }
+            }
+    }
+
+    private func applyAlerts<Content: View>(to content: Content) -> some View {
+        applyModuleAlerts(to: applyCallAndProfileAlerts(to: content))
+    }
+
+    private func applyCallAndProfileAlerts<Content: View>(to content: Content) -> some View {
+        content
+            .alert(
+                "删除 eSIM 套餐？",
+                isPresented: Binding(
+                    get: { deletingProfile != nil },
+                    set: { if !$0 { deletingProfile = nil } }
+                ),
+                presenting: deletingProfile
+            ) { profile in
+                Button("取消", role: .cancel) { deletingProfile = nil }
+                Button("删除", role: .destructive) {
+                    deletingProfile = nil
+                    appState.deleteESIMProfile(profile, moduleID: selectedModuleID)
+                }
+            } message: { profile in
+                Text(L10n.tr(
+                    "“%@”将从此 eUICC 永久移除，之后需要重新下载才能使用。",
+                    profile.displayName
+                ))
+            }
+            .alert(
+                pendingIncomingCallsEnabled == true ? L10n.tr("开启接收来电？") : L10n.tr("关闭接收来电？"),
+                isPresented: Binding(
+                    get: { pendingIncomingCallsEnabled != nil },
+                    set: { if !$0 { pendingIncomingCallsEnabled = nil } }
                 )
+            ) {
+                Button("取消", role: .cancel) { pendingIncomingCallsEnabled = nil }
+                Button(
+                    pendingIncomingCallsEnabled == true ? L10n.tr("重启并开启") : L10n.tr("重启并关闭"),
+                    role: pendingIncomingCallsEnabled == false ? .destructive : nil
+                ) {
+                    guard let enabled = pendingIncomingCallsEnabled else { return }
+                    pendingIncomingCallsEnabled = nil
+                    appState.setIncomingCallsEnabled(enabled, moduleID: selectedModuleID)
+                }
+            } message: {
+                Text(L10n.tr("CellDock 会在%@中写入并回读 IMS=%lld，校验成功后再重启模块。蜂窝网络将短暂中断。", selectedModule?.displayName ?? L10n.tr("当前模组"), Int64(pendingIncomingCallsEnabled == true ? 1 : 0)))
             }
-        }
-        .sheet(item: $renamingProfile) { profile in
-            RenameESIMProfileSheet(profile: profile) { nickname in
-                appState.renameESIMProfile(
-                    profile,
-                    nickname: nickname,
-                    moduleID: selectedModuleID
+            .alert(
+                pendingVoiceCallsEnabled == true ? L10n.tr("开启语音通话？") : L10n.tr("关闭语音通话？"),
+                isPresented: Binding(
+                    get: { pendingVoiceCallsEnabled != nil },
+                    set: { if !$0 { pendingVoiceCallsEnabled = nil } }
                 )
-            }
-        }
-        .alert(
-            "删除 eSIM 套餐？",
-            isPresented: Binding(
-                get: { deletingProfile != nil },
-                set: { if !$0 { deletingProfile = nil } }
-            ),
-            presenting: deletingProfile
-        ) { profile in
-            Button("取消", role: .cancel) { deletingProfile = nil }
-            Button("删除", role: .destructive) {
-                deletingProfile = nil
-                appState.deleteESIMProfile(profile, moduleID: selectedModuleID)
-            }
-        } message: { profile in
-            Text(L10n.tr(
-                "“%@”将从此 eUICC 永久移除，之后需要重新下载才能使用。",
-                profile.displayName
-            ))
-        }
-        .alert(
-            pendingIncomingCallsEnabled == true ? L10n.tr("开启接收来电？") : L10n.tr("关闭接收来电？"),
-            isPresented: Binding(
-                get: { pendingIncomingCallsEnabled != nil },
-                set: { if !$0 { pendingIncomingCallsEnabled = nil } }
-            )
-        ) {
-            Button("取消", role: .cancel) { pendingIncomingCallsEnabled = nil }
-            Button(
-                pendingIncomingCallsEnabled == true ? L10n.tr("重启并开启") : L10n.tr("重启并关闭"),
-                role: pendingIncomingCallsEnabled == false ? .destructive : nil
             ) {
-                guard let enabled = pendingIncomingCallsEnabled else { return }
-                pendingIncomingCallsEnabled = nil
-                appState.setIncomingCallsEnabled(enabled, moduleID: selectedModuleID)
+                Button("取消", role: .cancel) { pendingVoiceCallsEnabled = nil }
+                Button(
+                    pendingVoiceCallsEnabled == true ? L10n.tr("重启并开启") : L10n.tr("重启并关闭"),
+                    role: pendingVoiceCallsEnabled == false ? .destructive : nil
+                ) {
+                    guard let enabled = pendingVoiceCallsEnabled else { return }
+                    pendingVoiceCallsEnabled = nil
+                    appState.setVoiceCallsEnabled(enabled, moduleID: selectedModuleID)
+                }
+            } message: {
+                Text(voiceCallsConfirmationMessage)
             }
-        } message: {
-            Text(L10n.tr("CellDock 会在%@中写入并回读 IMS=%lld，校验成功后再重启模块。蜂窝网络将短暂中断。", selectedModule?.displayName ?? L10n.tr("当前模组"), Int64(pendingIncomingCallsEnabled == true ? 1 : 0)))
-        }
-        .alert(
-            pendingVoiceCallsEnabled == true ? L10n.tr("开启语音通话？") : L10n.tr("关闭语音通话？"),
-            isPresented: Binding(
-                get: { pendingVoiceCallsEnabled != nil },
-                set: { if !$0 { pendingVoiceCallsEnabled = nil } }
-            )
-        ) {
-            Button("取消", role: .cancel) { pendingVoiceCallsEnabled = nil }
-            Button(
-                pendingVoiceCallsEnabled == true ? L10n.tr("重启并开启") : L10n.tr("重启并关闭"),
-                role: pendingVoiceCallsEnabled == false ? .destructive : nil
+    }
+
+    private func applyModuleAlerts<Content: View>(to content: Content) -> some View {
+        content
+            .alert(
+                L10n.tr("切换到卡槽 %lld？", Int64(pendingSIMSlot ?? 1)),
+                isPresented: Binding(
+                    get: { pendingSIMSlot != nil },
+                    set: { if !$0 { pendingSIMSlot = nil } }
+                )
             ) {
-                guard let enabled = pendingVoiceCallsEnabled else { return }
-                pendingVoiceCallsEnabled = nil
-                appState.setVoiceCallsEnabled(enabled, moduleID: selectedModuleID)
+                Button("取消", role: .cancel) { pendingSIMSlot = nil }
+                Button(L10n.tr("切换")) {
+                    guard let slot = pendingSIMSlot else { return }
+                    pendingSIMSlot = nil
+                    appState.switchSIMSlot(slot, moduleID: selectedModuleID)
+                }
+            } message: {
+                Text(L10n.tr(
+                    "卡槽 %lld 会离线，切回之前它收不到来电和短信。蜂窝网络会中断几秒，然后用卡槽 %lld 重新连接。",
+                    Int64(selectedModem.simSlot ?? (pendingSIMSlot == 1 ? 2 : 1)),
+                    Int64(pendingSIMSlot ?? 1)
+                ))
             }
-        } message: {
-            Text(voiceCallsConfirmationMessage)
-        }
-        .alert(
-            L10n.tr("切换到卡槽 %lld？", Int64(pendingSIMSlot ?? 1)),
-            isPresented: Binding(
-                get: { pendingSIMSlot != nil },
-                set: { if !$0 { pendingSIMSlot = nil } }
-            )
-        ) {
-            Button("取消", role: .cancel) { pendingSIMSlot = nil }
-            Button(L10n.tr("切换")) {
-                guard let slot = pendingSIMSlot else { return }
-                pendingSIMSlot = nil
-                appState.switchSIMSlot(slot, moduleID: selectedModuleID)
+            .alert(
+                L10n.tr("修改短信中心？"),
+                isPresented: Binding(
+                    get: { pendingSMSServiceCenter != nil },
+                    set: { if !$0 { pendingSMSServiceCenter = nil } }
+                ),
+                presenting: pendingSMSServiceCenter
+            ) { recommendation in
+                Button("取消", role: .cancel) { pendingSMSServiceCenter = nil }
+                Button(L10n.tr("修改")) {
+                    pendingSMSServiceCenter = nil
+                    appState.setSMSServiceCenter(recommendation.recommended, moduleID: selectedModuleID)
+                }
+            } message: { recommendation in
+                Text(L10n.tr(
+                    "将把 SIM 卡中的短信中心从 %@ 改为 %@。此设置保存在 SIM 卡上。",
+                    recommendation.current,
+                    recommendation.recommended
+                ))
             }
-        } message: {
-            Text(L10n.tr(
-                "卡槽 %lld 会离线，切回之前它收不到来电和短信。蜂窝网络会中断几秒，然后用卡槽 %lld 重新连接。",
-                Int64(selectedModem.simSlot ?? (pendingSIMSlot == 1 ? 2 : 1)),
-                Int64(pendingSIMSlot ?? 1)
-            ))
-        }
-        .alert(
-            L10n.tr("修改短信中心？"),
-            isPresented: Binding(
-                get: { pendingSMSServiceCenter != nil },
-                set: { if !$0 { pendingSMSServiceCenter = nil } }
-            ),
-            presenting: pendingSMSServiceCenter
-        ) { recommendation in
-            Button("取消", role: .cancel) { pendingSMSServiceCenter = nil }
-            Button(L10n.tr("修改")) {
-                pendingSMSServiceCenter = nil
-                appState.setSMSServiceCenter(recommendation.recommended, moduleID: selectedModuleID)
+            .alert(
+                L10n.tr("恢复 DJI 原始 USB 身份？"),
+                isPresented: Binding(
+                    get: { restoringIdentityModule != nil },
+                    set: { if !$0 { restoringIdentityModule = nil } }
+                ),
+                presenting: restoringIdentityModule
+            ) { module in
+                Button("取消", role: .cancel) { restoringIdentityModule = nil }
+                Button(L10n.tr("恢复并重启模组"), role: .destructive) {
+                    restoringIdentityModule = nil
+                    appState.restoreDJIModuleIdentity(moduleID: module.id)
+                }
+            } message: { module in
+                Text(L10n.tr(
+                    "%@ 将改回 2CA3:4006 并重启。之后 CellDock 不能用它打电话或上网，直到在初始化中重新转换。仅适用于原本是 DJI 的模组。",
+                    module.localizedDisplayName
+                ))
             }
-        } message: { recommendation in
-            Text(L10n.tr(
-                "将把 SIM 卡中的短信中心从 %@ 改为 %@。此设置保存在 SIM 卡上。",
-                recommendation.current,
-                recommendation.recommended
-            ))
-        }
-        .alert(
-            L10n.tr("恢复 DJI 原始 USB 身份？"),
-            isPresented: Binding(
-                get: { restoringIdentityModule != nil },
-                set: { if !$0 { restoringIdentityModule = nil } }
-            ),
-            presenting: restoringIdentityModule
-        ) { module in
-            Button("取消", role: .cancel) { restoringIdentityModule = nil }
-            Button(L10n.tr("恢复并重启模组"), role: .destructive) {
-                restoringIdentityModule = nil
-                appState.restoreDJIModuleIdentity(moduleID: module.id)
+            .alert(
+                L10n.tr("清除模组 ME 存储？"),
+                isPresented: $isConfirmingClearMEStorage
+            ) {
+                Button("取消", role: .cancel) { isConfirmingClearMEStorage = false }
+                Button(L10n.tr("清除 ME"), role: .destructive) {
+                    isConfirmingClearMEStorage = false
+                    appState.clearMEStorage(for: selectedModule?.id ?? selectedModuleID)
+                }
+            } message: {
+                Text(L10n.tr("将删除模组 ME 中的全部短信。CellDock 本地已保存的记录会保留。"))
             }
-        } message: { module in
-            Text(L10n.tr(
-                "%@ 将改回 2CA3:4006 并重启。之后 CellDock 不能用它打电话或上网，直到在初始化中重新转换。仅适用于原本是 DJI 的模组。",
-                module.localizedDisplayName
-            ))
-        }
-        .alert(
-            L10n.tr("清除模组 ME 存储？"),
-            isPresented: $isConfirmingClearMEStorage
-        ) {
-            Button("取消", role: .cancel) { isConfirmingClearMEStorage = false }
-            Button(L10n.tr("清除 ME"), role: .destructive) {
-                isConfirmingClearMEStorage = false
-                appState.clearMEStorage(for: selectedModule?.id ?? selectedModuleID)
-            }
-        } message: {
-            Text(L10n.tr("将删除模组 ME 中的全部短信。CellDock 本地已保存的记录会保留。"))
-        }
     }
 
     private var sidebar: some View {
