@@ -83,6 +83,41 @@ enum TrafficCounterDelta {
     }
 }
 
+/// Tracks per-module interface counter baselines so switching SIM slots or
+/// eSIM profiles on the same module (where `CFUN=0/1` reloads the SIM without
+/// tearing down the USB ECM interface) never attributes the previous SIM's
+/// trailing bytes to the newly active SIM.
+struct TrafficCounterTracker: Equatable {
+    private struct Baseline: Equatable {
+        let bsdName: String
+        let iccid: String
+        let counters: NetworkInterfaceByteCounters
+    }
+
+    /// Keyed by IMEI and kept while a module is away, so that what it moved
+    /// right after coming back with the same SIM is not lost.
+    private var baselines: [String: Baseline] = [:]
+
+    mutating func sample(
+        line: TrafficUsageLine,
+        bsdName: String,
+        counters: NetworkInterfaceByteCounters
+    ) -> TrafficAmount {
+        let previous = baselines[line.moduleIMEI]
+        baselines[line.moduleIMEI] = Baseline(
+            bsdName: bsdName,
+            iccid: line.iccid,
+            counters: counters
+        )
+        guard let previous,
+              previous.bsdName == bsdName,
+              previous.iccid == line.iccid else {
+            return TrafficAmount()
+        }
+        return TrafficCounterDelta.amount(previous: previous.counters, current: counters)
+    }
+}
+
 /// Traffic per line and hour. Hours older than the retention are folded into
 /// one entry per day, which keeps the file small and every window exact.
 struct TrafficUsageLedger: Codable, Equatable, Sendable {
