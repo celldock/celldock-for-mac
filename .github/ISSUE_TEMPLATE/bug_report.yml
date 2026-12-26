@@ -1,0 +1,59 @@
+name: Bug Report / 问题反馈
+description: Report a bug or module compatibility issue / 反馈软件缺陷或模组兼容问题
+labels:
+  - bug
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description / 问题描述
+      description: Briefly describe what happened and what you expected. / 请简述实际现象与预期行为。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce / 复现步骤
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+
+  - type: input
+    id: celldock_version
+    attributes:
+      label: CellDock Version / CellDock 版本
+      placeholder: e.g. 0.3.7 (136)
+    validations:
+      required: true
+
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS Version & Architecture / macOS 版本与芯片
+      placeholder: e.g. macOS 15.3 (Apple Silicon / Intel)
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Cellular Module & SIM (if applicable) / 蜂窝模组与 SIM 卡信息（如涉及硬件）
+      description: Helpful for call, SMS, eSIM, or VoWiFi issues. Redact personal numbers, ICCID, and IMSI. / 通话、短信、eSIM 或 VoWiFi 问题请尽量填写，并隐藏个人手机号、ICCID 与 IMSI。
+      placeholder: |
+        - Module / 模组型号: e.g. DJI / BAIWANG QDC507, Quectel EC21/EG21
+        - USB VID:PID & strings / USB 标识与厂商/产品名: e.g. 2C7C:0125 (BAIWANG / EG25G_QDC507)
+        - Firmware / 固件版本: e.g. QDC507GLEFM21_01.001.01.009
+        - Carrier / 运营商与卡类型: e.g. China Unicom physical SIM / eUICC
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots / 日志或截图
+      description: Attach relevant logs or a Module Info screenshot (remove any sensitive info). / 可贴上日志或「模块信息」截图（注意隐私脱敏）。
+    validations:
+      required: false

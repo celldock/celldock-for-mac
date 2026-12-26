@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Localization & VoWiFi Build Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check localization parity
+        run: python3 ./scripts/check_localizations.py
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ThirdParty/vowifi-go/go.mod
+          cache: false
+
+      - name: Vet and cross-build macOS VoWiFi runtime
+        working-directory: ThirdParty/vowifi-go
+        env:
+          GOWORK: off
+          CGO_ENABLED: "0"
+          GOOS: darwin
+        run: |
+          GOARCH=arm64 go vet -mod=vendor ./...
+          GOARCH=amd64 go vet -mod=vendor ./...
+          GOARCH=arm64 go build -mod=vendor -trimpath -o /dev/null ./cmd/celldock-vowifi-runtime
+          GOARCH=amd64 go build -mod=vendor -trimpath -o /dev/null ./cmd/celldock-vowifi-runtime
+
+  macos:
+    name: macOS Tests & Build
+    runs-on: macos-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: ThirdParty/vowifi-go/go.mod
+          cache: false
+
+      - name: Toolchain versions
+        run: |
+          sw_vers
+          swift --version
+          clang --version
+          python3 --version
+          go version
+
+      - name: Run self-tests and localization checks
+        run: ./scripts/run_tests.sh
+
+      - name: Build SwiftPM targets
+        run: |
+          mkdir -p .build/caches/clang .build/caches/swiftpm
+          CLANG_MODULE_CACHE_PATH="$PWD/.build/caches/clang" \
+          SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/caches/swiftpm" \
+          swift build --disable-sandbox -Xswiftc -disable-sandbox
+
+      - name: Test vendored vowifi-go on macOS
+        working-directory: ThirdParty/vowifi-go
+        env:
+          GOWORK: off
+        run: go test -mod=vendor -count=1 ./...
