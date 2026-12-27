@@ -2977,6 +2977,35 @@ do {
                 TrafficPlan().usedFraction(one) == nil,
             "the share of the allowance is wrong"
         )
+
+        var tracker = TrafficCounterTracker()
+        try expect(
+            tracker.sample(line: line, bsdName: "en10", counters: counters(1_000, 500)) == TrafficAmount(),
+            "the first sample should only establish a baseline"
+        )
+        try expect(
+            tracker.sample(line: line, bsdName: "en10", counters: counters(3_000, 900)) ==
+                TrafficAmount(received: 2_000, sent: 400),
+            "subsequent samples on the same SIM should report deltas"
+        )
+        try expect(
+            tracker.sample(line: line, bsdName: "en10", counters: counters(600, 200)) ==
+                TrafficAmount(received: 600, sent: 200),
+            "replugging the same SIM on the same interface should keep post-reset bytes"
+        )
+        try expect(
+            tracker.sample(line: otherSIM, bsdName: "en10", counters: counters(5_000, 1_500)) == TrafficAmount(),
+            "switching SIMs on the same module and interface must not attribute previous bytes to the new SIM"
+        )
+        try expect(
+            tracker.sample(line: otherSIM, bsdName: "en10", counters: counters(5_800, 1_700)) ==
+                TrafficAmount(received: 800, sent: 200),
+            "traffic after the SIM switch baseline should belong to the new SIM"
+        )
+        try expect(
+            tracker.sample(line: otherSIM, bsdName: "en12", counters: counters(9_000, 3_000)) == TrafficAmount(),
+            "changing the interface name should re-anchor the baseline"
+        )
     }
 
     try expect(
