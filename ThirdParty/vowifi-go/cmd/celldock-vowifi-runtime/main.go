@@ -385,10 +385,22 @@ func (r *routeAddingResolver) ResolveSIPServers(ctx context.Context, network, ur
 }
 
 type outerRouteSet struct {
-	iface   string
-	gateway string
-	mu      sync.Mutex
-	undo    [][]string
+	iface     string
+	gateway   string
+	runRoute  func(ctx context.Context, args ...string) ([]byte, error)
+	mu        sync.Mutex
+	protected map[string]bool
+	undo      [][]string
+}
+
+func (r *outerRouteSet) execRoute(ctx context.Context, args ...string) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if r.runRoute != nil {
+		return r.runRoute(ctx, args...)
+	}
+	return exec.CommandContext(ctx, "/sbin/route", args...).CombinedOutput()
 }
 
 func (r *outerRouteSet) protectHost(ctx context.Context, host string) error {
@@ -404,28 +416,84 @@ func (r *outerRouteSet) protectHost(ctx context.Context, host string) error {
 }
 
 func (r *outerRouteSet) protectAddresses(ctx context.Context, addresses []net.IPAddr) error {
-	if strings.TrimSpace(r.gateway) == "" {
+	gateway := strings.TrimSpace(r.gateway)
+	if gateway == "" {
 		return nil
 	}
+	gatewayIP := net.ParseIP(gateway)
+	if gatewayIP == nil {
+		return fmt.Errorf("invalid outer gateway %q", gateway)
+	}
+	gateway = gatewayIP.String()
+	gatewayIsV4 := gatewayIP.To4() != nil
+
 	for _, item := range addresses {
 		ip := item.IP
 		if !shouldProtectOuterIP(ip) {
 			continue
 		}
+		// CellDock supplies a single-family outer gateway (typically IPv4 from
+		// macOS SystemConfiguration). Passing a mismatched address family and
+		// gateway to /sbin/route fails and aborts VoWiFi startup for dual-stack
+		// ePDG or proxy hostnames.
+		ipIsV4 := ip.To4() != nil
+		if ipIsV4 != gatewayIsV4 {
+			continue
+		}
+		target := ip.String()
+		if r.isProtected(target) {
+			continue
+		}
 		family := "-inet"
-		if ip.To4() == nil {
+		if !ipIsV4 {
 			family = "-inet6"
 		}
-		args := []string{"-n", "add", family, "-host", ip.String(), r.gateway}
-		out, commandErr := exec.CommandContext(ctx, "/sbin/route", args...).CombinedOutput()
-		if commandErr != nil && !strings.Contains(strings.ToLower(string(out)), "file exists") {
-			return fmt.Errorf("route %s through %s: %v: %s", ip, r.iface, commandErr, strings.TrimSpace(string(out)))
+		args := []string{"-n", "add", family, "-host", target, gateway}
+		out, commandErr := r.execRoute(ctx, args...)
+		if commandErr != nil {
+			if isRouteExistsError(out, commandErr) {
+				// Leave pre-existing routes out of undo so cleanup does not
+				// delete routes this session did not create.
+				r.markProtected(target, nil)
+				continue
+			}
+			detail := strings.TrimSpace(string(out))
+			if detail == "" {
+				return fmt.Errorf("route %s through %s: %v", target, r.iface, commandErr)
+			}
+			return fmt.Errorf("route %s through %s: %v: %s", target, r.iface, commandErr, detail)
 		}
-		r.mu.Lock()
-		r.undo = append(r.undo, []string{"-n", "delete", family, "-host", ip.String(), r.gateway})
-		r.mu.Unlock()
+		r.markProtected(target, []string{"-n", "delete", family, "-host", target, gateway})
 	}
 	return nil
+}
+
+func (r *outerRouteSet) isProtected(target string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.protected[target]
+}
+
+func (r *outerRouteSet) markProtected(target string, undoArgs []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.protected == nil {
+		r.protected = make(map[string]bool)
+	}
+	if r.protected[target] {
+		return
+	}
+	r.protected[target] = true
+	if len(undoArgs) > 0 {
+		r.undo = append(r.undo, undoArgs)
+	}
+}
+
+func isRouteExistsError(out []byte, err error) bool {
+	if strings.Contains(strings.ToLower(string(out)), "file exists") {
+		return true
+	}
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "file exists")
 }
 
 func shouldProtectOuterIP(ip net.IP) bool {
@@ -576,9 +644,10 @@ func (r *outerRouteSet) cleanup(ctx context.Context) {
 	r.mu.Lock()
 	undo := append([][]string(nil), r.undo...)
 	r.undo = nil
+	r.protected = nil
 	r.mu.Unlock()
 	for i := len(undo) - 1; i >= 0; i-- {
-		_ = exec.CommandContext(ctx, "/sbin/route", undo[i]...).Run()
+		_, _ = r.execRoute(ctx, undo[i]...)
 	}
 }
 

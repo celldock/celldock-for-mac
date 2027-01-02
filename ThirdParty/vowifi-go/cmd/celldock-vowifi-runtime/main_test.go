@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -84,4 +87,257 @@ func TestClassifyEPDGResolveError(t *testing.T) {
 	if got := classifyEPDGResolveError(&net.DNSError{Err: "i/o timeout", IsTimeout: true}); got != "routing" {
 		t.Fatalf("timeout class=%q", got)
 	}
+}
+
+func TestOuterRouteSetSkipsMismatchedFamilyAndCleansUpLIFO(t *testing.T) {
+	var calls [][]string
+	routes := &outerRouteSet{
+		iface:   "en0",
+		gateway: "192.168.1.1",
+		runRoute: func(_ context.Context, args ...string) ([]byte, error) {
+			calls = append(calls, append([]string(nil), args...))
+			return nil, nil
+		},
+	}
+
+	err := routes.protectAddresses(context.Background(), []net.IPAddr{
+		{IP: net.ParseIP("2001:db8::1")},
+		{IP: net.ParseIP("127.0.0.1")},
+		{IP: net.ParseIP("203.0.113.10")},
+		{IP: net.ParseIP("203.0.113.20")},
+		{IP: net.ParseIP("2001:db8::2")},
+	})
+	if err != nil {
+		t.Fatalf("protectAddresses failed: %v", err)
+	}
+
+	wantAdds := [][]string{
+		{"-n", "add", "-inet", "-host", "203.0.113.10", "192.168.1.1"},
+		{"-n", "add", "-inet", "-host", "203.0.113.20", "192.168.1.1"},
+	}
+	if !reflect.DeepEqual(calls, wantAdds) {
+		t.Fatalf("add calls=%v, want %v", calls, wantAdds)
+	}
+
+	calls = nil
+	routes.cleanup(context.Background())
+	wantDeletes := [][]string{
+		{"-n", "delete", "-inet", "-host", "203.0.113.20", "192.168.1.1"},
+		{"-n", "delete", "-inet", "-host", "203.0.113.10", "192.168.1.1"},
+	}
+	if !reflect.DeepEqual(calls, wantDeletes) {
+		t.Fatalf("cleanup calls=%v, want %v", calls, wantDeletes)
+	}
+
+	// Second cleanup is a no-op.
+	calls = nil
+	routes.cleanup(context.Background())
+	if len(calls) != 0 {
+		t.Fatalf("second cleanup calls=%v, want none", calls)
+	}
+}
+
+func TestOuterRouteSetMatchesIPv6Gateway(t *testing.T) {
+	var calls [][]string
+	routes := &outerRouteSet{
+		iface:   "en0",
+		gateway: "2001:db8::fe",
+		runRoute: func(_ context.Context, args ...string) ([]byte, error) {
+			calls = append(calls, append([]string(nil), args...))
+			return nil, nil
+		},
+	}
+
+	err := routes.protectAddresses(context.Background(), []net.IPAddr{
+		{IP: net.ParseIP("203.0.113.10")},
+		{IP: net.ParseIP("2001:db8::50")},
+	})
+	if err != nil {
+		t.Fatalf("protectAddresses failed: %v", err)
+	}
+
+	wantAdds := [][]string{
+		{"-n", "add", "-inet6", "-host", "2001:db8::50", "2001:db8::fe"},
+	}
+	if !reflect.DeepEqual(calls, wantAdds) {
+		t.Fatalf("add calls=%v, want %v", calls, wantAdds)
+	}
+
+	calls = nil
+	routes.cleanup(context.Background())
+	wantDeletes := [][]string{
+		{"-n", "delete", "-inet6", "-host", "2001:db8::50", "2001:db8::fe"},
+	}
+	if !reflect.DeepEqual(calls, wantDeletes) {
+		t.Fatalf("cleanup calls=%v, want %v", calls, wantDeletes)
+	}
+}
+
+func TestOuterRouteSetDoesNotUndoPreExistingRoutes(t *testing.T) {
+	var calls [][]string
+	routes := &outerRouteSet{
+		iface:   "en0",
+		gateway: "192.168.1.1",
+		runRoute: func(_ context.Context, args ...string) ([]byte, error) {
+			calls = append(calls, append([]string(nil), args...))
+			if len(args) >= 5 && args[1] == "add" && args[4] == "203.0.113.10" {
+				return []byte("add host 203.0.113.10: gateway 192.168.1.1: File exists\n"), errors.New("exit status 1")
+			}
+			return nil, nil
+		},
+	}
+
+	err := routes.protectAddresses(context.Background(), []net.IPAddr{
+		{IP: net.ParseIP("203.0.113.10")},
+		{IP: net.ParseIP("203.0.113.20")},
+	})
+	if err != nil {
+		t.Fatalf("protectAddresses failed: %v", err)
+	}
+
+	calls = nil
+	routes.cleanup(context.Background())
+	wantDeletes := [][]string{
+		{"-n", "delete", "-inet", "-host", "203.0.113.20", "192.168.1.1"},
+	}
+	if !reflect.DeepEqual(calls, wantDeletes) {
+		t.Fatalf("cleanup calls=%v, want %v (must not delete pre-existing route)", calls, wantDeletes)
+	}
+}
+
+func TestOuterRouteSetDeduplicatesRepeatedAddresses(t *testing.T) {
+	var calls [][]string
+	routes := &outerRouteSet{
+		iface:   "en0",
+		gateway: "192.168.1.1",
+		runRoute: func(_ context.Context, args ...string) ([]byte, error) {
+			calls = append(calls, append([]string(nil), args...))
+			return nil, nil
+		},
+	}
+
+	if err := routes.protectAddresses(context.Background(), []net.IPAddr{
+		{IP: net.ParseIP("203.0.113.10")},
+		{IP: net.ParseIP("203.0.113.10")},
+	}); err != nil {
+		t.Fatalf("first protectAddresses failed: %v", err)
+	}
+	if err := routes.protectAddresses(context.Background(), []net.IPAddr{
+		{IP: net.ParseIP("203.0.113.10")},
+		{IP: net.ParseIP("203.0.113.20")},
+	}); err != nil {
+		t.Fatalf("second protectAddresses failed: %v", err)
+	}
+
+	wantAdds := [][]string{
+		{"-n", "add", "-inet", "-host", "203.0.113.10", "192.168.1.1"},
+		{"-n", "add", "-inet", "-host", "203.0.113.20", "192.168.1.1"},
+	}
+	if !reflect.DeepEqual(calls, wantAdds) {
+		t.Fatalf("add calls=%v, want %v", calls, wantAdds)
+	}
+
+	calls = nil
+	routes.cleanup(context.Background())
+	wantDeletes := [][]string{
+		{"-n", "delete", "-inet", "-host", "203.0.113.20", "192.168.1.1"},
+		{"-n", "delete", "-inet", "-host", "203.0.113.10", "192.168.1.1"},
+	}
+	if !reflect.DeepEqual(calls, wantDeletes) {
+		t.Fatalf("cleanup calls=%v, want %v", calls, wantDeletes)
+	}
+}
+
+func TestOuterRouteSetHandlesMismatchedOnlyEmptyAndErrorCases(t *testing.T) {
+	t.Run("all addresses mismatch gateway family", func(t *testing.T) {
+		var calls [][]string
+		routes := &outerRouteSet{
+			iface:   "en0",
+			gateway: "192.168.1.1",
+			runRoute: func(_ context.Context, args ...string) ([]byte, error) {
+				calls = append(calls, append([]string(nil), args...))
+				return nil, nil
+			},
+		}
+		if err := routes.protectAddresses(context.Background(), []net.IPAddr{
+			{IP: net.ParseIP("2001:db8::1")},
+		}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(calls) != 0 {
+			t.Fatalf("calls=%v, want none", calls)
+		}
+	})
+
+	t.Run("empty gateway is a no-op", func(t *testing.T) {
+		var calls [][]string
+		routes := &outerRouteSet{
+			iface:   "en0",
+			gateway: "   ",
+			runRoute: func(_ context.Context, args ...string) ([]byte, error) {
+				calls = append(calls, append([]string(nil), args...))
+				return nil, nil
+			},
+		}
+		if err := routes.protectAddresses(context.Background(), []net.IPAddr{
+			{IP: net.ParseIP("203.0.113.10")},
+		}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(calls) != 0 {
+			t.Fatalf("calls=%v, want none", calls)
+		}
+	})
+
+	t.Run("invalid gateway fails without invoking route", func(t *testing.T) {
+		var calls [][]string
+		routes := &outerRouteSet{
+			iface:   "en0",
+			gateway: "not-an-ip",
+			runRoute: func(_ context.Context, args ...string) ([]byte, error) {
+				calls = append(calls, append([]string(nil), args...))
+				return nil, nil
+			},
+		}
+		err := routes.protectAddresses(context.Background(), []net.IPAddr{
+			{IP: net.ParseIP("203.0.113.10")},
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid outer gateway") {
+			t.Fatalf("err=%v, want invalid outer gateway", err)
+		}
+		if len(calls) != 0 {
+			t.Fatalf("calls=%v, want none", calls)
+		}
+	})
+
+	t.Run("route failure leaves only previously created routes in undo", func(t *testing.T) {
+		var calls [][]string
+		routes := &outerRouteSet{
+			iface:   "en0",
+			gateway: "192.168.1.1",
+			runRoute: func(_ context.Context, args ...string) ([]byte, error) {
+				calls = append(calls, append([]string(nil), args...))
+				if len(args) >= 5 && args[1] == "add" && args[4] == "203.0.113.20" {
+					return []byte("route: writing to routing socket: Network is unreachable\n"), errors.New("exit status 1")
+				}
+				return nil, nil
+			},
+		}
+		err := routes.protectAddresses(context.Background(), []net.IPAddr{
+			{IP: net.ParseIP("203.0.113.10")},
+			{IP: net.ParseIP("203.0.113.20")},
+		})
+		if err == nil || !strings.Contains(err.Error(), "Network is unreachable") {
+			t.Fatalf("err=%v, want route failure", err)
+		}
+
+		calls = nil
+		routes.cleanup(context.Background())
+		wantDeletes := [][]string{
+			{"-n", "delete", "-inet", "-host", "203.0.113.10", "192.168.1.1"},
+		}
+		if !reflect.DeepEqual(calls, wantDeletes) {
+			t.Fatalf("cleanup calls=%v, want %v", calls, wantDeletes)
+		}
+	})
 }
